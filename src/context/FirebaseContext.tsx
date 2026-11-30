@@ -1,8 +1,14 @@
 import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import {
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -46,10 +52,12 @@ export const ADMIN_EMAIL = 'hqim.game@gmail.com';
 
 interface FirebaseContextValue {
   user: User | null;
+  isEmailVerified: boolean;
   isAdmin: boolean;
   authReady: boolean;
   authBusy: boolean;
   authError: string | null;
+  authNotice: string | null;
   profile: UserProfile | null;
   categories: FormulaCategory[];
   formulas: CustomFormula[];
@@ -58,6 +66,17 @@ interface FirebaseContextValue {
   theme: ThemeMode;
   angleUnit: AngleUnit;
   signInWithGoogle: () => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signUpWithEmail: (
+    displayName: string,
+    email: string,
+    password: string,
+    confirmPassword: string
+  ) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<boolean>;
+  resendVerificationEmail: () => Promise<boolean>;
+  refreshEmailVerification: () => Promise<boolean>;
+  clearAuthFeedback: () => void;
   signOutUser: () => Promise<void>;
   setTheme: (next: ThemeMode) => Promise<void>;
   setAngleUnit: (next: AngleUnit) => Promise<void>;
@@ -163,11 +182,43 @@ function getTimestampMillis(ts?: { toMillis?: () => number } | null): number {
   return Date.now();
 }
 
+function mapAuthErrorMessage(err: unknown, fallback: string): string {
+  const code = (err as { code?: string })?.code ?? '';
+  switch (code) {
+    case 'auth/email-already-in-use':
+      return 'Email ini sudah terdaftar. Silakan masuk atau gunakan email lain.';
+    case 'auth/invalid-email':
+      return 'Format alamat email tidak valid.';
+    case 'auth/weak-password':
+      return 'Kata sandi terlalu lemah. Gunakan minimal 6 karakter.';
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+    case 'auth/invalid-credential':
+      return 'Email atau kata sandi salah.';
+    case 'auth/user-disabled':
+      return 'Akun ini telah dinonaktifkan.';
+    case 'auth/too-many-requests':
+      return 'Terlalu banyak percobaan. Tunggu beberapa saat lalu coba lagi.';
+    case 'auth/operation-not-allowed':
+      return 'Login Email & Kata Sandi belum diaktifkan di Firebase Console.';
+    case 'auth/network-request-failed':
+      return 'Koneksi jaringan bermasalah. Periksa internet Anda lalu coba lagi.';
+    case 'auth/popup-closed-by-user':
+      return 'Jendela login Google ditutup sebelum selesai.';
+    case 'auth/popup-blocked':
+      return 'Pop-up login diblokir oleh peramban. Izinkan pop-up lalu coba lagi.';
+    default:
+      return fallback;
+  }
+}
+
 export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [categories, setCategories] = useState<FormulaCategory[]>([]);
@@ -312,6 +363,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
+      setIsEmailVerified(Boolean(firebaseUser?.emailVerified));
       setAuthReady(true);
       if (!firebaseUser) {
         setProfile(null);
@@ -324,9 +376,12 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribe();
   }, []);
 
-  // Firestore real-time subscriptions when authenticated
+  // Firestore real-time subscriptions when authenticated and verified
   useEffect(() => {
-    if (!authReady || !user) return;
+    if (!authReady || !user || !isEmailVerified) {
+      setDataLoading(false);
+      return;
+    }
 
     let cancelled = false;
     setDataLoading(true);
@@ -449,11 +504,11 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       unsubFormulas?.();
       unsubHistory?.();
     };
-  }, [authReady, user, ensureProfileAndSeed]);
+  }, [authReady, user, isEmailVerified, ensureProfileAndSeed]);
 
   // One-time safe migration for existing accounts: keep only Fisika & Matematika and upgrade starter equations
   useEffect(() => {
-    if (!authReady || !user || !categoriesSnapReady || !formulasSnapReady) return;
+    if (!authReady || !user || !isEmailVerified || !categoriesSnapReady || !formulasSnapReady) return;
     if (migratingRef.current) return;
 
     const migrationKey = `kalibra_v3_eq_migrated_${user.uid}`;
@@ -614,26 +669,190 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     })();
   }, [authReady, user, categoriesSnapReady, formulasSnapReady, categories, formulas]);
 
+  const clearAuthFeedback = useCallback(() => {
+    setAuthError(null);
+    setAuthNotice(null);
+  }, []);
+
   const signInWithGoogle = useCallback(async () => {
     setAuthBusy(true);
     setAuthError(null);
+    setAuthNotice(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      const code = (err as { code?: string })?.code;
-      if (code === 'auth/popup-closed-by-user') {
-        setAuthError('Jendela login Google ditutup sebelum selesai.');
-      } else if (code === 'auth/popup-blocked') {
-        setAuthError('Pop-up login diblokir oleh peramban. Izinkan pop-up lalu coba lagi.');
+      setAuthError(mapAuthErrorMessage(err, 'Gagal masuk dengan akun Google. Silakan coba lagi.'));
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !password) {
+      setAuthError('Email dan kata sandi wajib diisi.');
+      return;
+    }
+
+    setAuthBusy(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+      if (!cred.user.emailVerified) {
+        setIsEmailVerified(false);
+        setAuthNotice(
+          'Email Anda belum diverifikasi. Silakan klik tautan verifikasi di kotak masuk email Anda.'
+        );
       } else {
-        setAuthError('Gagal masuk dengan akun Google. Silakan coba lagi.');
+        setIsEmailVerified(true);
       }
+    } catch (err) {
+      setAuthError(mapAuthErrorMessage(err, 'Gagal masuk dengan email dan kata sandi.'));
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const signUpWithEmail = useCallback(
+    async (
+      displayName: string,
+      email: string,
+      password: string,
+      confirmPassword: string
+    ) => {
+      const cleanName = clampString(displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX);
+      const cleanEmail = email.trim();
+      if (!cleanName) {
+        setAuthError('Nama lengkap wajib diisi.');
+        return;
+      }
+      if (!cleanEmail) {
+        setAuthError('Alamat email wajib diisi.');
+        return;
+      }
+      if (password.length < 8) {
+        setAuthError('Kata sandi minimal 8 karakter.');
+        return;
+      }
+      if (!/[A-Z]/.test(password)) {
+        setAuthError('Kata sandi harus mengandung minimal 1 huruf besar (A–Z).');
+        return;
+      }
+      if (!/[0-9]/.test(password)) {
+        setAuthError('Kata sandi harus mengandung minimal 1 angka (0–9).');
+        return;
+      }
+      if (!/[^A-Za-z0-9\s]/.test(password)) {
+        setAuthError('Kata sandi harus mengandung minimal 1 simbol atau tanda baca (mis. !@#$).');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setAuthError('Konfirmasi kata sandi tidak cocok.');
+        return;
+      }
+
+      setAuthBusy(true);
+      setAuthError(null);
+      setAuthNotice(null);
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+        await updateProfile(cred.user, { displayName: cleanName });
+        await sendEmailVerification(cred.user);
+        setIsEmailVerified(false);
+        setAuthNotice(
+          `Tautan verifikasi telah dikirim ke ${cleanEmail}. Periksa kotak masuk atau folder spam Anda.`
+        );
+      } catch (err) {
+        setAuthError(mapAuthErrorMessage(err, 'Gagal mendaftarkan akun baru. Silakan coba lagi.'));
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    []
+  );
+
+  const sendPasswordReset = useCallback(async (email: string): Promise<boolean> => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      setAuthError('Masukkan alamat email Anda terlebih dahulu.');
+      return false;
+    }
+
+    setAuthBusy(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+      setAuthNotice(
+        `Tautan atur ulang kata sandi telah dikirim ke ${cleanEmail}. Periksa kotak masuk atau folder spam Anda.`
+      );
+      return true;
+    } catch (err) {
+      setAuthError(mapAuthErrorMessage(err, 'Gagal mengirim email reset kata sandi.'));
+      return false;
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const resendVerificationEmail = useCallback(async (): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current) return false;
+
+    setAuthBusy(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      await sendEmailVerification(current);
+      setAuthNotice(
+        `Email verifikasi baru telah dikirim ke ${current.email}. Periksa kotak masuk atau folder spam Anda.`
+      );
+      return true;
+    } catch (err) {
+      setAuthError(
+        mapAuthErrorMessage(
+          err,
+          'Gagal mengirim ulang email verifikasi. Tunggu beberapa saat lalu coba lagi.'
+        )
+      );
+      return false;
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const refreshEmailVerification = useCallback(async (): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current) return false;
+
+    setAuthBusy(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      await reload(current);
+      await current.getIdToken(true);
+      const verified = Boolean(auth.currentUser?.emailVerified);
+      setIsEmailVerified(verified);
+      setUser(auth.currentUser);
+      if (!verified) {
+        setAuthError(
+          'Email masih belum terverifikasi. Pastikan Anda sudah menekan tautan di email lalu coba lagi.'
+        );
+      }
+      return verified;
+    } catch (err) {
+      setAuthError(mapAuthErrorMessage(err, 'Gagal memeriksa status verifikasi email.'));
+      return false;
     } finally {
       setAuthBusy(false);
     }
   }, []);
 
   const signOutUser = useCallback(async () => {
+    setAuthError(null);
+    setAuthNotice(null);
+    setIsEmailVerified(false);
     await signOut(auth);
   }, []);
 
@@ -961,7 +1180,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 
   const isAdmin = Boolean(
     user &&
-      user.emailVerified &&
+      isEmailVerified &&
       user.email?.trim().toLowerCase() === ADMIN_EMAIL
   );
 
@@ -1097,10 +1316,12 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     <FirebaseContext.Provider
       value={{
         user,
+        isEmailVerified,
         isAdmin,
         authReady,
         authBusy,
         authError,
+        authNotice,
         profile,
         categories,
         formulas,
@@ -1109,6 +1330,12 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         theme,
         angleUnit,
         signInWithGoogle,
+        signInWithEmail,
+        signUpWithEmail,
+        sendPasswordReset,
+        resendVerificationEmail,
+        refreshEmailVerification,
+        clearAuthFeedback,
         signOutUser,
         setTheme,
         setAngleUnit,
