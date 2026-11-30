@@ -1,0 +1,260 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'hqim.game@gmail.com';
+    }
+
+    // Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'photoURL',
+          'theme', 'angleUnit', 'hasSeeded', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoURL',
+          'theme', 'angleUnit', 'hasSeeded', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && data.photoURL is string
+        && data.photoURL.size() <= 500
+        && data.theme in ['light', 'dark']
+        && data.angleUnit in ['deg', 'rad']
+        && data.hasSeeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'description', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'description', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 60
+        && data.description is string
+        && data.description.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFormula(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'categoryId', 'name', 'expression',
+          'description', 'resultUnit', 'variables', 'isPinned',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'categoryId', 'name', 'expression',
+          'description', 'resultUnit', 'variables', 'isPinned',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.categoryId is string
+        && isValidId(data.categoryId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.expression is string
+        && data.expression.size() >= 1
+        && data.expression.size() <= 500
+        && data.description is string
+        && data.description.size() <= 400
+        && data.resultUnit is string
+        && data.resultUnit.size() <= 32
+        && data.variables is list
+        && data.variables.size() <= 20
+        && (data.variables.size() == 0 || data.variables[0] is map)
+        && data.isPinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHistory(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'sourceType', 'formulaId', 'formulaName',
+          'categoryName', 'expression', 'inputs', 'result',
+          'resultUnit', 'angleUnit', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'sourceType', 'formulaId', 'formulaName',
+          'categoryName', 'expression', 'inputs', 'result',
+          'resultUnit', 'angleUnit', 'createdAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.sourceType in ['scientific', 'formula']
+        && data.formulaId is string
+        && data.formulaId.size() <= 128
+        && data.formulaName is string
+        && data.formulaName.size() <= 100
+        && data.categoryName is string
+        && data.categoryName.size() <= 60
+        && data.expression is string
+        && data.expression.size() >= 1
+        && data.expression.size() <= 500
+        && data.inputs is list
+        && data.inputs.size() <= 20
+        && (data.inputs.size() == 0 || data.inputs[0] is map)
+        && data.result is string
+        && data.result.size() >= 1
+        && data.result.size() <= 120
+        && data.resultUnit is string
+        && data.resultUnit.size() <= 32
+        && data.angleUnit in ['deg', 'rad']
+        && data.createdAt is timestamp;
+    }
+
+    // User Profile & Preferences
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && existing().uid != '';
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['angleUnit', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['hasSeeded', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'angleUnit', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt'])
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      // User Formula Categories
+      match /categories/{categoryId} {
+        allow get: if isValidId(userId) && isValidId(categoryId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (
+          (isOwner(userId) && existing().ownerId == request.auth.uid)
+          || (isAdmin() && existing().ownerId == userId)
+        );
+        allow create: if isValidId(userId)
+          && isValidId(categoryId)
+          && isOwner(userId)
+          && isValidCategory(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(categoryId)
+          && isOwner(userId)
+          && isValidCategory(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(categoryId) && (isOwner(userId) || isAdmin());
+      }
+
+      // User Custom Formulas
+      match /formulas/{formulaId} {
+        allow get: if isValidId(userId) && isValidId(formulaId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (
+          (isOwner(userId) && existing().ownerId == request.auth.uid)
+          || (isAdmin() && existing().ownerId == userId)
+        );
+        allow create: if isValidId(userId)
+          && isValidId(formulaId)
+          && isOwner(userId)
+          && isValidFormula(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            exists(/databases/$(database)/documents/users/$(userId)/categories/$(incoming().categoryId))
+            || existsAfter(/databases/$(database)/documents/users/$(userId)/categories/$(incoming().categoryId))
+          );
+        allow update: if isValidId(userId)
+          && isValidId(formulaId)
+          && isOwner(userId)
+          && isValidFormula(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'updatedAt'])
+            || (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'categoryId', 'name', 'expression', 'description',
+                'resultUnit', 'variables', 'isPinned', 'updatedAt'
+              ])
+              && exists(/databases/$(database)/documents/users/$(userId)/categories/$(incoming().categoryId))
+            )
+          );
+        allow delete: if isValidId(userId) && isValidId(formulaId) && (isOwner(userId) || isAdmin());
+      }
+
+      // User Calculation History
+      match /history/{historyId} {
+        allow get: if isValidId(userId) && isValidId(historyId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (
+          (isOwner(userId) && existing().ownerId == request.auth.uid)
+          || (isAdmin() && existing().ownerId == userId)
+        );
+        allow create: if isValidId(userId)
+          && isValidId(historyId)
+          && isOwner(userId)
+          && isValidHistory(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isValidId(userId) && isValidId(historyId) && (isOwner(userId) || isAdmin());
+      }
+    }
+  }
+}

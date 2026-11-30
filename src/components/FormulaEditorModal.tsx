@@ -1,0 +1,908 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  X,
+  Plus,
+  Check,
+  AlertCircle,
+  Delete,
+  Eraser,
+} from 'lucide-react';
+import { useFirebase } from '../context/FirebaseContext';
+import {
+  evaluateExpression,
+  isReservedMathSymbol,
+  sanitizeVariableIdentifier,
+  solveEquation,
+  validateExpression,
+} from '../lib/mathEngine';
+import {
+  BLUEPRINT_LIMITS,
+  type CustomFormula,
+  type FormulaVariable,
+} from '../types/calculator';
+
+interface FormulaEditorModalProps {
+  isOpen: boolean;
+  editingFormula: CustomFormula | null;
+  initialExpression?: string;
+  defaultCategoryId?: string;
+  onClose: () => void;
+  onSaved?: (formulaId: string) => void;
+}
+
+type OpTab = 'dasar' | 'pangkat' | 'trigonometri' | 'logaritma';
+
+interface OpButton {
+  label: string;
+  insert: string;
+  wrapPrefix?: string;
+  wrapSuffix?: string;
+  cursorOffset: number;
+  hint: string;
+}
+
+const QUICK_VARIABLE_PRESETS = ['x', 'y', 'z', 'a', 'b', 'n', 'r', 't', 'm', 'v'];
+
+const BASIC_OPERATORS: OpButton[] = [
+  { label: '=', insert: ' = ', cursorOffset: 0, hint: 'Tanda sama dengan (persamaan lengkap, mis. F = m * a)' },
+  { label: '+', insert: ' + ', cursorOffset: 0, hint: 'Tambah' },
+  { label: '−', insert: ' - ', cursorOffset: 0, hint: 'Kurang' },
+  { label: '×', insert: ' * ', cursorOffset: 0, hint: 'Kali' },
+  { label: '÷', insert: ' / ', cursorOffset: 0, hint: 'Bagi' },
+  { label: '^', insert: '^', cursorOffset: 0, hint: 'Pangkat' },
+  { label: '( )', insert: '()', wrapPrefix: '(', wrapSuffix: ')', cursorOffset: 1, hint: 'Kurung (atau bungkus teks terpilih)' },
+  { label: 'mod', insert: ' mod ', cursorOffset: 0, hint: 'Sisa bagi (modulo)' },
+];
+
+const OPERATION_GROUPS: Record<OpTab, OpButton[]> = {
+  dasar: [
+    { label: 'π', insert: 'pi', cursorOffset: 0, hint: 'Konstanta Pi (3.14159...)' },
+    { label: 'e', insert: 'e', cursorOffset: 0, hint: 'Bilangan Euler (2.71828...)' },
+    { label: 'φ', insert: 'phi', cursorOffset: 0, hint: 'Rasio Emas (1.61803...)' },
+    { label: '|x|', insert: 'abs()', wrapPrefix: 'abs(', wrapSuffix: ')', cursorOffset: 1, hint: 'Nilai mutlak' },
+    { label: 'round', insert: 'round()', wrapPrefix: 'round(', wrapSuffix: ')', cursorOffset: 1, hint: 'Pembulatan terdekat' },
+    { label: 'floor', insert: 'floor()', wrapPrefix: 'floor(', wrapSuffix: ')', cursorOffset: 1, hint: 'Pembulatan ke bawah' },
+    { label: 'ceil', insert: 'ceil()', wrapPrefix: 'ceil(', wrapSuffix: ')', cursorOffset: 1, hint: 'Pembulatan ke atas' },
+    { label: 'min(a,b)', insert: 'min(, )', cursorOffset: 3, hint: 'Nilai terkecil' },
+    { label: 'max(a,b)', insert: 'max(, )', cursorOffset: 3, hint: 'Nilai terbesar' },
+  ],
+  pangkat: [
+    { label: 'x²', insert: '^2', cursorOffset: 0, hint: 'Kuadrat' },
+    { label: 'x³', insert: '^3', cursorOffset: 0, hint: 'Kubik' },
+    { label: 'xʸ', insert: '^', cursorOffset: 0, hint: 'Pangkat bebas' },
+    { label: '√(x)', insert: 'sqrt()', wrapPrefix: 'sqrt(', wrapSuffix: ')', cursorOffset: 1, hint: 'Akar kuadrat' },
+    { label: '∛(x)', insert: 'cbrt()', wrapPrefix: 'cbrt(', wrapSuffix: ')', cursorOffset: 1, hint: 'Akar pangkat tiga' },
+    { label: 'ⁿ√(x)', insert: 'nthRoot(, )', cursorOffset: 3, hint: 'Akar pangkat n: nthRoot(x, n)' },
+    { label: '1/x', insert: '1 / ()', wrapPrefix: '1 / (', wrapSuffix: ')', cursorOffset: 1, hint: 'Kebalikan (1 per x)' },
+    { label: 'n!', insert: 'factorial()', wrapPrefix: 'factorial(', wrapSuffix: ')', cursorOffset: 1, hint: 'Faktorial' },
+  ],
+  trigonometri: [
+    { label: 'sin(x)', insert: 'sin()', wrapPrefix: 'sin(', wrapSuffix: ')', cursorOffset: 1, hint: 'Sinus' },
+    { label: 'cos(x)', insert: 'cos()', wrapPrefix: 'cos(', wrapSuffix: ')', cursorOffset: 1, hint: 'Kosinus' },
+    { label: 'tan(x)', insert: 'tan()', wrapPrefix: 'tan(', wrapSuffix: ')', cursorOffset: 1, hint: 'Tangen' },
+    { label: 'asin(x)', insert: 'asin()', wrapPrefix: 'asin(', wrapSuffix: ')', cursorOffset: 1, hint: 'Arc sinus' },
+    { label: 'acos(x)', insert: 'acos()', wrapPrefix: 'acos(', wrapSuffix: ')', cursorOffset: 1, hint: 'Arc kosinus' },
+    { label: 'atan(x)', insert: 'atan()', wrapPrefix: 'atan(', wrapSuffix: ')', cursorOffset: 1, hint: 'Arc tangen' },
+    { label: 'sinh(x)', insert: 'sinh()', wrapPrefix: 'sinh(', wrapSuffix: ')', cursorOffset: 1, hint: 'Sinus hiperbolik' },
+    { label: 'cosh(x)', insert: 'cosh()', wrapPrefix: 'cosh(', wrapSuffix: ')', cursorOffset: 1, hint: 'Kosinus hiperbolik' },
+  ],
+  logaritma: [
+    { label: 'ln(x)', insert: 'ln()', wrapPrefix: 'ln(', wrapSuffix: ')', cursorOffset: 1, hint: 'Logaritma natural (basis e)' },
+    { label: 'log(x)', insert: 'log()', wrapPrefix: 'log(', wrapSuffix: ')', cursorOffset: 1, hint: 'Logaritma basis 10' },
+    { label: 'log2(x)', insert: 'log2()', wrapPrefix: 'log2(', wrapSuffix: ')', cursorOffset: 1, hint: 'Logaritma basis 2' },
+    { label: 'logₙ(x)', insert: 'log(, )', cursorOffset: 3, hint: 'Logaritma basis bebas: log(x, basis)' },
+    { label: 'eˣ', insert: 'exp()', wrapPrefix: 'exp(', wrapSuffix: ')', cursorOffset: 1, hint: 'Eksponensial e^x' },
+    { label: '10ˣ', insert: '10^()', wrapPrefix: '10^(', wrapSuffix: ')', cursorOffset: 1, hint: 'Sepuluh pangkat x' },
+  ],
+};
+
+export function FormulaEditorModal({
+  isOpen,
+  editingFormula,
+  initialExpression = '',
+  defaultCategoryId = '',
+  onClose,
+  onSaved,
+}: FormulaEditorModalProps) {
+  const {
+    categories,
+    createCategory,
+    createFormula,
+    updateFormula,
+    angleUnit,
+  } = useFirebase();
+
+  const [name, setName] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const [expression, setExpression] = useState('');
+  const [description, setDescription] = useState('');
+  const [resultUnit, setResultUnit] = useState('');
+  const [isPinned, setIsPinned] = useState(false);
+  const [varConfigs, setVarConfigs] = useState<Record<string, FormulaVariable>>({});
+
+  // Visual builder states
+  const [customVarName, setCustomVarName] = useState('');
+  const [customVarLabel, setCustomVarLabel] = useState('');
+  const [customVarError, setCustomVarError] = useState<string | null>(null);
+  const [registeredVars, setRegisteredVars] = useState<string[]>([]);
+  const [activeOpTab, setActiveOpTab] = useState<OpTab>('dasar');
+  const [previewTargetVar, setPreviewTargetVar] = useState('');
+
+  const [showNewCategory, setShowNewCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const exprInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setFormError(null);
+    setCustomVarError(null);
+    setCustomVarName('');
+    setCustomVarLabel('');
+    setShowNewCategory(false);
+    setNewCategoryName('');
+
+    if (editingFormula) {
+      setName(editingFormula.name);
+      setCategoryId(editingFormula.categoryId);
+      setExpression(editingFormula.expression);
+      setDescription(editingFormula.description);
+      setResultUnit(editingFormula.resultUnit);
+      setIsPinned(editingFormula.isPinned);
+
+      const map: Record<string, FormulaVariable> = {};
+      const names: string[] = [];
+      for (const v of editingFormula.variables || []) {
+        map[v.name] = { ...v };
+        names.push(v.name);
+      }
+      setVarConfigs(map);
+      setRegisteredVars(names);
+    } else {
+      setName('');
+      setCategoryId(defaultCategoryId || categories[0]?.id || '');
+      setExpression(initialExpression);
+      setDescription('');
+      setResultUnit('');
+      setIsPinned(false);
+      setVarConfigs({});
+      setRegisteredVars([]);
+    }
+  }, [isOpen, editingFormula, initialExpression, defaultCategoryId, categories]);
+
+  const validation = useMemo(() => validateExpression(expression), [expression]);
+
+  // Combined variable buttons: detected in expression + registered manually by user
+  const paletteVariables = useMemo(() => {
+    const merged = new Set<string>([...validation.variables, ...registeredVars]);
+    return Array.from(merged);
+  }, [validation.variables, registeredVars]);
+
+  const detectedVariables: FormulaVariable[] = useMemo(() => {
+    return validation.variables.slice(0, BLUEPRINT_LIMITS.VARIABLES_MAX).map((varName) => {
+      const existing = varConfigs[varName];
+      return {
+        name: varName,
+        label: existing?.label ?? varName,
+        unit: existing?.unit ?? '',
+        defaultValue: existing?.defaultValue ?? '1',
+      };
+    });
+  }, [validation.variables, varConfigs]);
+
+  const activePreviewTarget = useMemo(() => {
+    if (!validation.isEquation || detectedVariables.length === 0) return '';
+    if (detectedVariables.some((v) => v.name === previewTargetVar)) {
+      return previewTargetVar;
+    }
+    return detectedVariables[0].name;
+  }, [validation.isEquation, detectedVariables, previewTargetVar]);
+
+  const previewEvaluation = useMemo(() => {
+    if (!validation.valid) return null;
+    const scope: Record<string, number> = {};
+    const target = activePreviewTarget;
+    const inputsToRead =
+      validation.isEquation && target
+        ? detectedVariables.filter((v) => v.name !== target)
+        : detectedVariables;
+
+    for (const v of inputsToRead) {
+      const parsed = Number(v.defaultValue);
+      if (!Number.isFinite(parsed) || v.defaultValue.trim() === '') {
+        return { ok: false, formatted: '—', error: `Isi nilai contoh untuk "${v.name}".` };
+      }
+      scope[v.name] = parsed;
+    }
+
+    if (validation.isEquation && target) {
+      const targetMeta = detectedVariables.find((v) => v.name === target);
+      const seed =
+        targetMeta && targetMeta.defaultValue.trim() !== '' && Number.isFinite(Number(targetMeta.defaultValue))
+          ? Number(targetMeta.defaultValue)
+          : undefined;
+      return solveEquation(expression, scope, target, angleUnit, seed);
+    }
+
+    return evaluateExpression(expression, scope, angleUnit);
+  }, [validation.valid, validation.isEquation, detectedVariables, activePreviewTarget, expression, angleUnit]);
+
+  const insertToken = (
+    token: string,
+    cursorOffset = 0,
+    wrapPrefix?: string,
+    wrapSuffix?: string
+  ) => {
+    const el = exprInputRef.current;
+    if (!el) {
+      setExpression((prev) => prev + token);
+      return;
+    }
+    const start = el.selectionStart ?? expression.length;
+    const end = el.selectionEnd ?? expression.length;
+    const selected = expression.slice(start, end);
+
+    let next: string;
+    let nextCursorPos: number;
+
+    if (selected && wrapPrefix && wrapSuffix) {
+      const wrapped = `${wrapPrefix}${selected}${wrapSuffix}`;
+      next = expression.slice(0, start) + wrapped + expression.slice(end);
+      nextCursorPos = start + wrapped.length;
+    } else {
+      next = expression.slice(0, start) + token + expression.slice(end);
+      nextCursorPos = start + token.length - cursorOffset;
+    }
+
+    setExpression(next);
+
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(nextCursorPos, nextCursorPos);
+    });
+  };
+
+  const handleBackspaceExpression = () => {
+    const el = exprInputRef.current;
+    if (!el) {
+      setExpression((prev) => prev.slice(0, -1));
+      return;
+    }
+    const start = el.selectionStart ?? expression.length;
+    const end = el.selectionEnd ?? expression.length;
+    if (start !== end) {
+      const next = expression.slice(0, start) + expression.slice(end);
+      setExpression(next);
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(start, start);
+      });
+    } else if (start > 0) {
+      const next = expression.slice(0, start - 1) + expression.slice(start);
+      setExpression(next);
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(start - 1, start - 1);
+      });
+    }
+  };
+
+  const handleInsertVariable = (varName: string) => {
+    const el = exprInputRef.current;
+    const pos = el?.selectionStart ?? expression.length;
+    const prevChar = pos > 0 ? expression[pos - 1] : '';
+    const needsSpace = prevChar !== '' && /[a-zA-Z0-9_)]/.test(prevChar);
+    const token = needsSpace ? ` * ${varName}` : varName;
+    insertToken(token, 0);
+  };
+
+  const handleAddCustomVariable = () => {
+    setCustomVarError(null);
+    const identifier = sanitizeVariableIdentifier(customVarName);
+    if (!identifier) {
+      setCustomVarError('Masukkan nama variabel (huruf/angka, mis. massa atau x1).');
+      return;
+    }
+    if (isReservedMathSymbol(identifier)) {
+      setCustomVarError(`"${identifier}" sudah dipakai fungsi/konstanta bawaan.`);
+      return;
+    }
+    if (paletteVariables.length >= BLUEPRINT_LIMITS.VARIABLES_MAX && !paletteVariables.includes(identifier)) {
+      setCustomVarError(`Maksimal ${BLUEPRINT_LIMITS.VARIABLES_MAX} variabel per rumus.`);
+      return;
+    }
+
+    const labelClean = customVarLabel.trim() || identifier;
+    setRegisteredVars((prev) => (prev.includes(identifier) ? prev : [...prev, identifier]));
+    setVarConfigs((prev) => ({
+      ...prev,
+      [identifier]: {
+        name: identifier,
+        label: prev[identifier]?.label && prev[identifier]?.label !== identifier ? prev[identifier].label : labelClean,
+        unit: prev[identifier]?.unit ?? '',
+        defaultValue: prev[identifier]?.defaultValue ?? '1',
+      },
+    }));
+
+    handleInsertVariable(identifier);
+    setCustomVarName('');
+    setCustomVarLabel('');
+  };
+
+  const handleVariableChange = (
+    varName: string,
+    field: keyof Omit<FormulaVariable, 'name'>,
+    value: string
+  ) => {
+    setVarConfigs((prev) => ({
+      ...prev,
+      [varName]: {
+        name: varName,
+        label: prev[varName]?.label ?? varName,
+        unit: prev[varName]?.unit ?? '',
+        defaultValue: prev[varName]?.defaultValue ?? '1',
+        [field]: value,
+      },
+    }));
+  };
+
+  const handleQuickCreateCategory = async () => {
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) return;
+    setSavingCategory(true);
+    try {
+      const newId = await createCategory(trimmed, '');
+      setCategoryId(newId);
+      setNewCategoryName('');
+      setShowNewCategory(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Gagal membuat kategori.');
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    if (!name.trim()) {
+      setFormError('Nama rumus wajib diisi.');
+      return;
+    }
+    if (!categoryId) {
+      setFormError('Pilih atau buat kategori terlebih dahulu.');
+      return;
+    }
+    if (!validation.valid) {
+      setFormError(validation.error || 'Ekspresi matematika tidak valid.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const payload = {
+        categoryId,
+        name: name.trim(),
+        expression: validation.normalized,
+        description: description.trim(),
+        resultUnit: resultUnit.trim(),
+        variables: detectedVariables,
+        isPinned,
+      };
+
+      if (editingFormula) {
+        await updateFormula(editingFormula.id, payload);
+        onSaved?.(editingFormula.id);
+      } else {
+        const createdId = await createFormula(payload);
+        onSaved?.(createdId);
+      }
+      onClose();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Gagal menyimpan rumus.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="formula-editor-title"
+    >
+      <div className="w-full max-w-3xl max-h-[92vh] flex flex-col bg-white dark:bg-[#0F141F] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
+          <h2
+            id="formula-editor-title"
+            className="text-lg font-display font-semibold text-slate-900 dark:text-slate-100"
+          >
+            {editingFormula ? 'Edit Rumus Kustom' : 'Buat Rumus Kustom Baru'}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup editor rumus"
+            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 overflow-y-auto p-6 space-y-5">
+          {/* Nama & Kategori */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                Nama Rumus
+              </span>
+              <input
+                type="text"
+                required
+                maxLength={BLUEPRINT_LIMITS.FORMULA_NAME_MAX}
+                placeholder="Contoh: Hukum II Newton"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#07090E] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+              />
+            </label>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Kategori
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowNewCategory((v) => !v)}
+                  className="text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
+                >
+                  {showNewCategory ? 'Batal' : '+ Kategori Baru'}
+                </button>
+              </div>
+
+              {showNewCategory ? (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    maxLength={BLUEPRINT_LIMITS.CATEGORY_NAME_MAX}
+                    placeholder="Nama kategori baru"
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#07090E] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingCategory || !newCategoryName.trim()}
+                    onClick={() => void handleQuickCreateCategory()}
+                    className="px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <select
+                  value={categoryId}
+                  onChange={(e) => setCategoryId(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#07090E] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+                >
+                  {categories.length === 0 && <option value="">Belum ada kategori</option>}
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
+
+          {/* Interactive Formula Builder */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#07090E]/80 p-4 space-y-4">
+            {/* Step 1: Insert Variables */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  1. Sisipkan Variabel
+                </span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  Klik variabel cepat atau buat nama variabel baru
+                </span>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  maxLength={32}
+                  placeholder="Simbol variabel (mis. harga, m, r)"
+                  value={customVarName}
+                  onChange={(e) => setCustomVarName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddCustomVariable();
+                    }
+                  }}
+                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] font-mono text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+                <input
+                  type="text"
+                  maxLength={60}
+                  placeholder="Label opsional (mis. Harga Beli)"
+                  value={customVarLabel}
+                  onChange={(e) => setCustomVarLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddCustomVariable();
+                    }
+                  }}
+                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCustomVariable}
+                  disabled={!customVarName.trim()}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Sisipkan Variabel</span>
+                </button>
+              </div>
+
+              {customVarError && (
+                <p className="text-xs text-rose-600 dark:text-rose-400">{customVarError}</p>
+              )}
+
+              {/* Variable Palette (Active/Registered + Common Presets) */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {paletteVariables.length > 0 && (
+                  <>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-1">
+                      Dipakai:
+                    </span>
+                    {paletteVariables.map((v) => (
+                      <button
+                        key={`used-${v}`}
+                        type="button"
+                        onClick={() => handleInsertVariable(v)}
+                        title={`Sisipkan kembali variabel ${v}`}
+                        className="px-2.5 py-1 rounded-md border border-sky-500/40 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 font-mono text-xs font-semibold text-sky-700 dark:text-sky-300 transition-colors cursor-pointer"
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </>
+                )}
+
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 ml-1 mr-1">
+                  Cepat:
+                </span>
+                {QUICK_VARIABLE_PRESETS.filter((p) => !paletteVariables.includes(p)).map((preset) => (
+                  <button
+                    key={`preset-${preset}`}
+                    type="button"
+                    onClick={() => handleInsertVariable(preset)}
+                    title={`Sisipkan variabel ${preset}`}
+                    className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-xs text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Expression Input Box */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="formula-expression-input"
+                  className="text-xs font-semibold text-slate-800 dark:text-slate-200"
+                >
+                  2. Susun Ekspresi Matematika
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleBackspaceExpression}
+                    title="Hapus satu karakter"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    <Delete className="w-3 h-3" />
+                    <span>Hapus</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpression('');
+                      exprInputRef.current?.focus();
+                    }}
+                    title="Kosongkan ekspresi"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] text-rose-600 dark:text-rose-400 cursor-pointer"
+                  >
+                    <Eraser className="w-3 h-3" />
+                    <span>Bersihkan</span>
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                id="formula-expression-input"
+                ref={exprInputRef}
+                rows={2}
+                maxLength={BLUEPRINT_LIMITS.FORMULA_EXPR_MAX}
+                placeholder="Contoh: F = m * a  atau  Ek = 0.5 * m * v^2"
+                value={expression}
+                onChange={(e) => setExpression(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] font-mono text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Tulis persamaan lengkap dengan tanda <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">=</span> (misal <span className="font-mono">F = m * a</span>) agar rumus dapat digunakan untuk mencari variabel mana saja.
+              </p>
+            </div>
+
+            {/* Step 3: Mathematical Operations Keypad */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  3. Operasional Matematis
+                </span>
+
+                <div
+                  className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/70 dark:bg-[#0F141F] border border-slate-200 dark:border-slate-800"
+                  role="group"
+                  aria-label="Kategori operasi matematika"
+                >
+                  {(
+                    [
+                      { id: 'dasar', label: 'Konstanta & Dasar' },
+                      { id: 'pangkat', label: 'Pangkat & Akar' },
+                      { id: 'trigonometri', label: 'Trigonometri' },
+                      { id: 'logaritma', label: 'Log & Eksponen' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveOpTab(tab.id)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        activeOpTab === tab.id
+                          ? 'bg-white dark:bg-[#161E2E] text-sky-600 dark:text-sky-400 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Always-available Basic Arithmetic Operators */}
+              <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+                {BASIC_OPERATORS.map((op) => (
+                  <button
+                    key={op.label}
+                    type="button"
+                    title={op.hint}
+                    onClick={() =>
+                      insertToken(op.insert, op.cursorOffset, op.wrapPrefix, op.wrapSuffix)
+                    }
+                    className="min-h-[38px] px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-sm font-semibold text-sky-700 dark:text-sky-400 transition-colors cursor-pointer flex items-center justify-center"
+                  >
+                    {op.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Categorized Scientific Functions */}
+              <div className="flex flex-wrap gap-1.5">
+                {OPERATION_GROUPS[activeOpTab].map((fn) => (
+                  <button
+                    key={fn.label}
+                    type="button"
+                    title={fn.hint}
+                    onClick={() =>
+                      insertToken(fn.insert, fn.cursorOffset, fn.wrapPrefix, fn.wrapSuffix)
+                    }
+                    className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-xs text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
+                  >
+                    {fn.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Live Syntax Validation */}
+            {expression.trim() !== '' && (
+              <div className="flex items-center gap-2 text-xs pt-1 border-t border-slate-200 dark:border-slate-800">
+                {validation.valid ? (
+                  <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+                    <Check className="w-3.5 h-3.5" />
+                    Sintaks valid · {detectedVariables.length} variabel terdeteksi
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-rose-600 dark:text-rose-400">
+                    <AlertCircle className="w-3.5 h-3.5" />
+                    {validation.error}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Detected Variables Config */}
+          {detectedVariables.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Konfigurasi Variabel Terdeteksi
+                </h3>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  Label, satuan, dan nilai awal untuk uji cepat
+                </span>
+              </div>
+
+              <div className="border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-200 dark:divide-slate-800 overflow-hidden">
+                {detectedVariables.map((v) => (
+                  <div
+                    key={v.name}
+                    className="grid grid-cols-12 gap-2 p-2.5 bg-slate-50/70 dark:bg-[#07090E]/70 items-center"
+                  >
+                    <div className="col-span-2 font-mono text-xs font-semibold text-sky-600 dark:text-sky-400 truncate">
+                      {v.name}
+                    </div>
+                    <div className="col-span-4">
+                      <input
+                        type="text"
+                        maxLength={80}
+                        placeholder="Label (mis. Massa)"
+                        value={v.label}
+                        onChange={(e) => handleVariableChange(v.name, 'label', e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+                    <div className="col-span-3">
+                      <input
+                        type="text"
+                        maxLength={24}
+                        placeholder="Satuan (kg)"
+                        value={v.unit}
+                        onChange={(e) => handleVariableChange(v.name, 'unit', e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+                    <div className="col-span-3">
+                      <input
+                        type="number"
+                        step="any"
+                        placeholder="Default"
+                        value={v.defaultValue}
+                        onChange={(e) =>
+                          handleVariableChange(v.name, 'defaultValue', e.target.value)
+                        }
+                        className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] font-mono text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {validation.valid && previewEvaluation && (
+            <div className="px-4 py-3 rounded-lg bg-slate-50 dark:bg-[#07090E] border border-slate-200 dark:border-slate-800 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs text-slate-600 dark:text-slate-400">
+                  Uji Hasil dengan Nilai Default ({angleUnit.toUpperCase()})
+                </span>
+                <span className="font-mono text-sm font-semibold text-sky-600 dark:text-sky-400 tabular-nums">
+                  {validation.isEquation && activePreviewTarget ? `${activePreviewTarget} = ` : ''}
+                  {previewEvaluation.ok ? previewEvaluation.formatted : previewEvaluation.error}
+                  {previewEvaluation.ok &&
+                    (detectedVariables.find((v) => v.name === activePreviewTarget)?.unit || resultUnit) &&
+                    ` ${detectedVariables.find((v) => v.name === activePreviewTarget)?.unit || resultUnit}`}
+                </span>
+              </div>
+
+              {validation.isEquation && detectedVariables.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200 dark:border-slate-800">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-1">
+                    Uji cari variabel:
+                  </span>
+                  {detectedVariables.map((v) => (
+                    <button
+                      key={`preview-${v.name}`}
+                      type="button"
+                      onClick={() => setPreviewTargetVar(v.name)}
+                      className={`px-2 py-0.5 rounded font-mono text-[11px] transition-colors cursor-pointer ${
+                        v.name === activePreviewTarget
+                          ? 'bg-sky-600 text-white font-semibold'
+                          : 'bg-white dark:bg-[#0F141F] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {v.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                Satuan Hasil (Opsional)
+              </span>
+              <input
+                type="text"
+                maxLength={BLUEPRINT_LIMITS.RESULT_UNIT_MAX}
+                placeholder="Contoh: Joule, IDR, m/s"
+                value={resultUnit}
+                onChange={(e) => setResultUnit(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#07090E] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+              />
+            </label>
+
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                Catatan Singkat (Opsional)
+              </span>
+              <input
+                type="text"
+                maxLength={BLUEPRINT_LIMITS.FORMULA_DESC_MAX}
+                placeholder="Keterangan penggunaan rumus"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#07090E] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+              />
+            </label>
+          </div>
+
+          <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={isPinned}
+              onChange={(e) => setIsPinned(e.target.checked)}
+              className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-sky-600 focus:ring-sky-500"
+            />
+            <span className="text-sm text-slate-700 dark:text-slate-300">
+              Sematkan di akses cepat kalkulator
+            </span>
+          </label>
+
+          {formError && (
+            <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
+
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || !validation.valid || !name.trim() || !categoryId}
+              className="px-5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-sm font-medium transition-colors cursor-pointer"
+            >
+              {submitting ? 'Menyimpan...' : editingFormula ? 'Simpan Perubahan' : 'Simpan Rumus'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

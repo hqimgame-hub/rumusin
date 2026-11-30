@@ -1,0 +1,251 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User account profile and workspace preferences synced across devices.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "User display name from Google account."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Verified user email address."
+        },
+        "photoURL": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Optional profile avatar URL."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "description": "Preferred color theme."
+        },
+        "angleUnit": {
+          "type": "string",
+          "enum": ["deg", "rad"],
+          "description": "Preferred trigonometric angle unit."
+        },
+        "hasSeeded": {
+          "type": "boolean",
+          "description": "Whether initial sample categories and formulas have been created."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user profile was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "theme", "angleUnit", "hasSeeded", "createdAt", "updatedAt"]
+    },
+    "FormulaCategory": {
+      "title": "FormulaCategory",
+      "description": "User-defined category for organizing similar custom formulas.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Category display name."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200,
+          "description": "Short category description."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["ownerId", "name", "description", "createdAt", "updatedAt"]
+    },
+    "CustomFormula": {
+      "title": "CustomFormula",
+      "description": "Reusable mathematical formula with parameters and optional unit metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referenced FormulaCategory document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Formula title."
+        },
+        "expression": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Mathematical expression using standard scientific syntax."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400,
+          "description": "Formula explanation or usage note."
+        },
+        "resultUnit": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32,
+          "description": "Unit label for the computed result."
+        },
+        "variables": {
+          "type": "array",
+          "description": "Bounded list (max 20) of variable metadata maps {name, label, unit, defaultValue}."
+        },
+        "isPinned": {
+          "type": "boolean",
+          "description": "Whether the formula is pinned for quick access."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["ownerId", "categoryId", "name", "expression", "description", "resultUnit", "variables", "isPinned", "createdAt", "updatedAt"]
+    },
+    "CalculationHistory": {
+      "title": "CalculationHistory",
+      "description": "Saved record of a scientific or custom formula calculation.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["scientific", "formula"],
+          "description": "Origin of calculation."
+        },
+        "formulaId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "Optional formula ID if evaluated from a custom formula."
+        },
+        "formulaName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "Optional formula title snapshot."
+        },
+        "categoryName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60,
+          "description": "Optional category title snapshot."
+        },
+        "expression": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Evaluated mathematical expression."
+        },
+        "inputs": {
+          "type": "array",
+          "description": "Bounded list (max 20) of {name, value} pairs used during formula evaluation."
+        },
+        "result": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Computed output string."
+        },
+        "resultUnit": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32,
+          "description": "Output unit label."
+        },
+        "angleUnit": {
+          "type": "string",
+          "enum": ["deg", "rad"],
+          "description": "Angle unit active during evaluation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of calculation."
+        }
+      },
+      "required": ["ownerId", "sourceType", "formulaId", "formulaName", "categoryName", "expression", "inputs", "result", "resultUnit", "angleUnit", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and calculator preferences."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/FormulaCategory" },
+      "description": "User-owned formula categories."
+    },
+    "/users/{userId}/formulas/{formulaId}": {
+      "schema": { "$ref": "#/entities/CustomFormula" },
+      "description": "User-owned custom scientific formulas."
+    },
+    "/users/{userId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/CalculationHistory" },
+      "description": "User-owned calculation history log."
+    }
+  }
+}

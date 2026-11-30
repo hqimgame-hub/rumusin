@@ -1,0 +1,6 @@
+{
+  "name": "Kalibra",
+  "description": "Kalkulator saintifik presisi tinggi dengan pembuat rumus kustom, pengelola kategori, riwayat perhitungan, mode gelap elegan, dan sinkronisasi cloud real-time.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
