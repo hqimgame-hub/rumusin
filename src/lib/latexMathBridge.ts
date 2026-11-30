@@ -1,0 +1,1000 @@
+import { create, all, type MathNode } from 'mathjs';
+
+const mathParser = create(all, {
+  number: 'number',
+  precision: 14,
+});
+
+const GREEK_TO_LATEX: Record<string, string> = {
+  alpha: '\\alpha',
+  beta: '\\beta',
+  gamma: '\\gamma',
+  delta: '\\delta',
+  epsilon: '\\epsilon',
+  zeta: '\\zeta',
+  eta: '\\eta',
+  theta: '\\theta',
+  iota: '\\iota',
+  kappa: '\\kappa',
+  lambda: '\\lambda',
+  mu: '\\mu',
+  nu: '\\nu',
+  xi: '\\xi',
+  rho: '\\rho',
+  sigma: '\\sigma',
+  tau: '\\tau',
+  upsilon: '\\upsilon',
+  phi: '\\phi',
+  chi: '\\chi',
+  psi: '\\psi',
+  omega: '\\omega',
+  Gamma: '\\Gamma',
+  Delta: '\\Delta',
+  Theta: '\\Theta',
+  Lambda: '\\Lambda',
+  Xi: '\\Xi',
+  Pi: '\\Pi',
+  Sigma: '\\Sigma',
+  Upsilon: '\\Upsilon',
+  Phi: '\\Phi',
+  Psi: '\\Psi',
+  Omega: '\\Omega',
+};
+
+const LATEX_GREEK_TO_IDENT: Record<string, string> = Object.fromEntries(
+  Object.entries(GREEK_TO_LATEX).map(([ident, cmd]) => [cmd.slice(1), ident])
+);
+LATEX_GREEK_TO_IDENT.varepsilon = 'epsilon';
+LATEX_GREEK_TO_IDENT.vartheta = 'theta';
+LATEX_GREEK_TO_IDENT.varphi = 'phi';
+LATEX_GREEK_TO_IDENT.varrho = 'rho';
+LATEX_GREEK_TO_IDENT.varsigma = 'sigma';
+
+const KNOWN_MATHJS_FUNCTIONS = [
+  'factorial',
+  'nthRoot',
+  'atan2',
+  'asinh',
+  'acosh',
+  'atanh',
+  'log10',
+  'log2',
+  'round',
+  'floor',
+  'sqrt',
+  'cbrt',
+  'asin',
+  'acos',
+  'atan',
+  'sinh',
+  'cosh',
+  'tanh',
+  'ceil',
+  'sign',
+  'mean',
+  'std',
+  'sin',
+  'cos',
+  'tan',
+  'csc',
+  'sec',
+  'cot',
+  'exp',
+  'abs',
+  'pow',
+  'mod',
+  'min',
+  'max',
+  'log',
+  'ln',
+];
+
+const KNOWN_CONSTANTS = ['Infinity', 'Ans', 'phi', 'tau', 'pi'];
+
+const LATEX_FN_MAP: Record<string, string> = {
+  sin: 'sin',
+  cos: 'cos',
+  tan: 'tan',
+  csc: 'csc',
+  sec: 'sec',
+  cot: 'cot',
+  arcsin: 'asin',
+  arccos: 'acos',
+  arctan: 'atan',
+  asin: 'asin',
+  acos: 'acos',
+  atan: 'atan',
+  sinh: 'sinh',
+  cosh: 'cosh',
+  tanh: 'tanh',
+  asinh: 'asinh',
+  acosh: 'acosh',
+  atanh: 'atanh',
+  ln: 'ln',
+  log: 'log',
+  log10: 'log10',
+  log2: 'log2',
+  exp: 'exp',
+  sqrt: 'sqrt',
+  cbrt: 'cbrt',
+  abs: 'abs',
+  floor: 'floor',
+  ceil: 'ceil',
+  round: 'round',
+  min: 'min',
+  max: 'max',
+  factorial: 'factorial',
+  nthRoot: 'nthRoot',
+};
+
+function symbolToLatex(name: string): string {
+  if (name === 'pi') return '\\pi';
+  if (name === 'phi') return '\\phi';
+  if (name === 'tau') return '\\tau';
+  if (GREEK_TO_LATEX[name]) return GREEK_TO_LATEX[name];
+
+  // Handle subscripted identifiers like v_0, x_1, E_k
+  const subIdx = name.indexOf('_');
+  if (subIdx > 0 && subIdx < name.length - 1) {
+    const base = name.slice(0, subIdx);
+    const sub = name.slice(subIdx + 1);
+    const baseTex =
+      base.length === 1
+        ? base
+        : GREEK_TO_LATEX[base] ?? `\\mathit{${base}}`;
+    return `${baseTex}_{${sub.replace(/_/g, '')}}`;
+  }
+
+  if (name.length === 1) return name;
+  return `\\mathit{${name}}`;
+}
+
+function getOperatorPrecedence(node: MathNode): number {
+  if (node.type !== 'OperatorNode') return 100;
+  const op = (node as unknown as { op: string; fn: string }).op;
+  const fn = (node as unknown as { fn: string }).fn;
+  if (op === '+' || op === '-') {
+    return fn === 'unaryMinus' || fn === 'unaryPlus' ? 30 : 10;
+  }
+  if (op === '*' || op === '/' || op === 'mod') return 20;
+  if (op === '^') return 40;
+  return 100;
+}
+
+function astToLatex(node: MathNode, parentPrec = 0): string {
+  switch (node.type) {
+    case 'ParenthesisNode': {
+      const content = (node as unknown as { content: MathNode }).content;
+      return `\\left(${astToLatex(content, 0)}\\right)`;
+    }
+    case 'ConstantNode': {
+      const val = (node as unknown as { value: unknown }).value;
+      return String(val);
+    }
+    case 'SymbolNode': {
+      const name = (node as unknown as { name: string }).name;
+      return symbolToLatex(name);
+    }
+    case 'OperatorNode': {
+      const opNode = node as unknown as {
+        op: string;
+        fn: string;
+        args: MathNode[];
+      };
+      const prec = getOperatorPrecedence(node);
+
+      if (opNode.fn === 'unaryMinus' && opNode.args.length === 1) {
+        const argTex = astToLatex(opNode.args[0], 30);
+        const res = `-${argTex}`;
+        return prec < parentPrec ? `\\left(${res}\\right)` : res;
+      }
+      if (opNode.fn === 'unaryPlus' && opNode.args.length === 1) {
+        return astToLatex(opNode.args[0], 30);
+      }
+
+      if (opNode.args.length === 2) {
+        const [left, right] = opNode.args;
+
+        if (opNode.op === '/') {
+          return `\\frac{${astToLatex(left, 0)}}{${astToLatex(right, 0)}}`;
+        }
+
+        if (opNode.op === '^') {
+          let baseTex = astToLatex(left, 45);
+          if (left.type === 'OperatorNode') {
+            baseTex = `\\left(${astToLatex(left, 0)}\\right)`;
+          }
+          const expTex = astToLatex(right, 0);
+          return `{${baseTex}}^{${expTex}}`;
+        }
+
+        if (opNode.op === 'mod') {
+          const res = `${astToLatex(left, 20)} \\operatorname{mod} ${astToLatex(right, 21)}`;
+          return prec < parentPrec ? `\\left(${res}\\right)` : res;
+        }
+
+        if (opNode.op === '*') {
+          const res = `${astToLatex(left, 20)} \\cdot ${astToLatex(right, 20)}`;
+          return prec < parentPrec ? `\\left(${res}\\right)` : res;
+        }
+
+        if (opNode.op === '+') {
+          const res = `${astToLatex(left, 10)} + ${astToLatex(right, 10)}`;
+          return prec < parentPrec ? `\\left(${res}\\right)` : res;
+        }
+
+        if (opNode.op === '-') {
+          const res = `${astToLatex(left, 10)} - ${astToLatex(right, 15)}`;
+          return prec < parentPrec ? `\\left(${res}\\right)` : res;
+        }
+      }
+      return node.toString();
+    }
+    case 'FunctionNode': {
+      const fnNode = node as unknown as {
+        fn: MathNode;
+        args: MathNode[];
+      };
+      const fnName =
+        fnNode.fn.type === 'SymbolNode'
+          ? (fnNode.fn as unknown as { name: string }).name
+          : fnNode.fn.toString();
+      const argsTex = fnNode.args.map((a) => astToLatex(a, 0));
+
+      if (fnName === 'sqrt' && argsTex.length === 1) {
+        return `\\sqrt{${argsTex[0]}}`;
+      }
+      if (fnName === 'cbrt' && argsTex.length === 1) {
+        return `\\sqrt[3]{${argsTex[0]}}`;
+      }
+      if (fnName === 'nthRoot' && argsTex.length === 2) {
+        return `\\sqrt[${argsTex[1]}]{${argsTex[0]}}`;
+      }
+      if (fnName === 'abs' && argsTex.length === 1) {
+        return `\\left|${argsTex[0]}\\right|`;
+      }
+      if (fnName === 'factorial' && argsTex.length === 1) {
+        const inner = fnNode.args[0];
+        if (inner.type === 'OperatorNode' || inner.type === 'ParenthesisNode') {
+          return `\\left(${astToLatex(inner, 0)}\\right)!`;
+        }
+        return `${argsTex[0]}!`;
+      }
+      if (fnName === 'exp' && argsTex.length === 1) {
+        return `e^{${argsTex[0]}}`;
+      }
+      if (fnName === 'log2' && argsTex.length === 1) {
+        return `\\log_{2}\\left(${argsTex[0]}\\right)`;
+      }
+      if (fnName === 'log' && argsTex.length === 2) {
+        return `\\log_{${argsTex[1]}}\\left(${argsTex[0]}\\right)`;
+      }
+      if (fnName === 'asin' && argsTex.length === 1) {
+        return `\\arcsin\\left(${argsTex[0]}\\right)`;
+      }
+      if (fnName === 'acos' && argsTex.length === 1) {
+        return `\\arccos\\left(${argsTex[0]}\\right)`;
+      }
+      if (fnName === 'atan' && argsTex.length === 1) {
+        return `\\arctan\\left(${argsTex[0]}\\right)`;
+      }
+      if (
+        ['sin', 'cos', 'tan', 'sinh', 'cosh', 'tanh', 'ln', 'log', 'csc', 'sec', 'cot'].includes(
+          fnName
+        )
+      ) {
+        return `\\${fnName}\\left(${argsTex.join(', ')}\\right)`;
+      }
+      return `\\operatorname{${fnName}}\\left(${argsTex.join(', ')}\\right)`;
+    }
+    default:
+      return node.toString();
+  }
+}
+
+export function variableToLatex(varName: string): string {
+  return symbolToLatex(varName);
+}
+
+/**
+ * Converts a mathjs expression or equation (`LHS = RHS`) into MathLive-compatible LaTeX.
+ */
+export function expressionToLatex(rawExpression: string): string {
+  const trimmed = rawExpression.trim();
+  if (!trimmed) return '';
+
+  const convertSide = (side: string): string => {
+    const clean = side
+      .replace(/×/g, '*')
+      .replace(/÷/g, '/')
+      .replace(/−/g, '-')
+      .replace(/π/g, 'pi')
+      .trim();
+    if (!clean) return '';
+    try {
+      const node = mathParser.parse(clean);
+      return astToLatex(node, 0);
+    } catch {
+      return clean
+        .replace(/\*/g, ' \\cdot ')
+        .replace(/\bpi\b/g, '\\pi');
+    }
+  };
+
+  if (trimmed.includes('=')) {
+    const parts = trimmed.split('=');
+    return parts.map((p) => convertSide(p)).join(' = ');
+  }
+
+  return convertSide(trimmed);
+}
+
+// ============================================================================
+// LaTeX -> mathjs recursive parser
+// ============================================================================
+
+interface Cursor {
+  src: string;
+  pos: number;
+}
+
+function skipSpaces(c: Cursor): void {
+  while (c.pos < c.src.length) {
+    if (/\s/.test(c.src[c.pos])) {
+      c.pos++;
+      continue;
+    }
+    if (
+      c.src.startsWith('\\,', c.pos) ||
+      c.src.startsWith('\\:', c.pos) ||
+      c.src.startsWith('\\;', c.pos) ||
+      c.src.startsWith('\\!', c.pos) ||
+      c.src.startsWith('\\ ', c.pos) ||
+      c.src.startsWith('\\quad', c.pos) ||
+      c.src.startsWith('\\qquad', c.pos)
+    ) {
+      if (c.src.startsWith('\\qquad', c.pos)) c.pos += 6;
+      else if (c.src.startsWith('\\quad', c.pos)) c.pos += 5;
+      else c.pos += 2;
+      continue;
+    }
+    break;
+  }
+}
+
+function readBracedGroup(c: Cursor): string | null {
+  skipSpaces(c);
+  if (c.pos >= c.src.length || c.src[c.pos] !== '{') return null;
+  c.pos++; // skip '{'
+  let depth = 1;
+  const start = c.pos;
+  while (c.pos < c.src.length && depth > 0) {
+    const ch = c.src[c.pos];
+    if (ch === '\\' && c.pos + 1 < c.src.length) {
+      c.pos += 2;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') depth--;
+    if (depth > 0) c.pos++;
+  }
+  const content = c.src.slice(start, c.pos);
+  if (c.pos < c.src.length && c.src[c.pos] === '}') c.pos++;
+  return content;
+}
+
+function readBracketGroup(c: Cursor): string | null {
+  skipSpaces(c);
+  if (c.pos >= c.src.length || c.src[c.pos] !== '[') return null;
+  c.pos++;
+  let depth = 1;
+  const start = c.pos;
+  while (c.pos < c.src.length && depth > 0) {
+    const ch = c.src[c.pos];
+    if (ch === '\\' && c.pos + 1 < c.src.length) {
+      c.pos += 2;
+      continue;
+    }
+    if (ch === '[') depth++;
+    else if (ch === ']') depth--;
+    if (depth > 0) c.pos++;
+  }
+  const content = c.src.slice(start, c.pos);
+  if (c.pos < c.src.length && c.src[c.pos] === ']') c.pos++;
+  return content;
+}
+
+function readCommandName(c: Cursor): string {
+  // Assumes c.src[c.pos] === '\\'
+  c.pos++;
+  if (c.pos >= c.src.length) return '';
+  if (!/[a-zA-Z]/.test(c.src[c.pos])) {
+    return c.src[c.pos++];
+  }
+  const start = c.pos;
+  while (c.pos < c.src.length && /[a-zA-Z]/.test(c.src[c.pos])) {
+    c.pos++;
+  }
+  return c.src.slice(start, c.pos);
+}
+
+function sanitizeIdent(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_]/g, '');
+  if (!cleaned) return '';
+  if (/^[0-9]/.test(cleaned)) return `v_${cleaned}`;
+  return cleaned;
+}
+
+function readSubscriptRaw(c: Cursor): string | null {
+  const saved = c.pos;
+  skipSpaces(c);
+  if (c.pos >= c.src.length || c.src[c.pos] !== '_') {
+    c.pos = saved;
+    return null;
+  }
+  c.pos++;
+  skipSpaces(c);
+  if (c.pos >= c.src.length) return null;
+  if (c.src[c.pos] === '{') {
+    return readBracedGroup(c);
+  }
+  if (c.src[c.pos] === '\\') {
+    return readCommandName(c);
+  }
+  return c.src[c.pos++];
+}
+
+function readPowerGroup(c: Cursor): string | null {
+  const saved = c.pos;
+  skipSpaces(c);
+  if (c.pos >= c.src.length || c.src[c.pos] !== '^') {
+    c.pos = saved;
+    return null;
+  }
+  c.pos++;
+  skipSpaces(c);
+  if (c.pos >= c.src.length) return '';
+  if (c.src[c.pos] === '{') {
+    return readBracedGroup(c);
+  }
+  if (c.src[c.pos] === '\\') {
+    const cmd = readCommandName(c);
+    if (cmd === 'left') {
+      return readParenthesizedRaw(c);
+    }
+    return `\\${cmd}`;
+  }
+  return c.src[c.pos++];
+}
+
+function readParenthesizedRaw(c: Cursor): string | null {
+  skipSpaces(c);
+  let openType: 'plain' | 'left' | null = null;
+  if (c.src.startsWith('\\left(', c.pos)) {
+    c.pos += 6;
+    openType = 'left';
+  } else if (c.src[c.pos] === '(') {
+    c.pos += 1;
+    openType = 'plain';
+  } else {
+    return null;
+  }
+
+  let depth = 1;
+  const start = c.pos;
+  while (c.pos < c.src.length && depth > 0) {
+    if (c.src.startsWith('\\left(', c.pos)) {
+      depth++;
+      c.pos += 6;
+      continue;
+    }
+    if (c.src.startsWith('\\right)', c.pos)) {
+      depth--;
+      if (depth === 0) {
+        const inner = c.src.slice(start, c.pos);
+        c.pos += 7;
+        return inner;
+      }
+      c.pos += 7;
+      continue;
+    }
+    if (c.src[c.pos] === '(') depth++;
+    else if (c.src[c.pos] === ')') {
+      depth--;
+      if (depth === 0) {
+        const inner = c.src.slice(start, c.pos);
+        c.pos++;
+        return inner;
+      }
+    }
+    c.pos++;
+  }
+  const inner = c.src.slice(start, c.pos);
+  if (openType === 'left' && c.src.startsWith('\\right)', c.pos)) {
+    c.pos += 7;
+  }
+  return inner;
+}
+
+function readPipeGroupRaw(c: Cursor): string | null {
+  skipSpaces(c);
+  if (!c.src.startsWith('\\left|', c.pos)) return null;
+  c.pos += 6;
+  let depth = 1;
+  const start = c.pos;
+  while (c.pos < c.src.length && depth > 0) {
+    if (c.src.startsWith('\\left|', c.pos)) {
+      depth++;
+      c.pos += 6;
+      continue;
+    }
+    if (c.src.startsWith('\\right|', c.pos)) {
+      depth--;
+      if (depth === 0) {
+        const inner = c.src.slice(start, c.pos);
+        c.pos += 7;
+        return inner;
+      }
+      c.pos += 7;
+      continue;
+    }
+    c.pos++;
+  }
+  return c.src.slice(start, c.pos);
+}
+
+interface ParsedToken {
+  text: string;
+  kind: 'op' | 'atom' | 'open' | 'close' | 'comma';
+}
+
+function parseSideLatex(rawLatex: string): string {
+  const c: Cursor = { src: rawLatex, pos: 0 };
+  const tokens: ParsedToken[] = [];
+
+  const pushToken = (tok: ParsedToken) => {
+    const prev = tokens[tokens.length - 1];
+    // Insert implicit multiplication between two adjacent value atoms / close parens
+    if (
+      prev &&
+      (prev.kind === 'atom' || prev.kind === 'close') &&
+      (tok.kind === 'atom' || tok.kind === 'open')
+    ) {
+      tokens.push({ text: '*', kind: 'op' });
+    }
+    tokens.push(tok);
+  };
+
+  while (c.pos < c.src.length) {
+    skipSpaces(c);
+    if (c.pos >= c.src.length) break;
+
+    const ch = c.src[c.pos];
+
+    // Ignorable formatting tokens
+    if (c.src.startsWith('\\displaystyle', c.pos)) {
+      c.pos += 13;
+      continue;
+    }
+    if (c.src.startsWith('\\textstyle', c.pos)) {
+      c.pos += 10;
+      continue;
+    }
+    if (c.src.startsWith('\\placeholder', c.pos)) {
+      c.pos += 12;
+      readBracketGroup(c);
+      readBracedGroup(c);
+      continue;
+    }
+
+    // Absolute value \left| ... \right|
+    if (c.src.startsWith('\\left|', c.pos)) {
+      const inner = readPipeGroupRaw(c) ?? '';
+      pushToken({ text: `abs(${parseSideLatex(inner)})`, kind: 'atom' });
+      continue;
+    }
+
+    // \left( ... \right) or \left[ ... \right]
+    if (c.src.startsWith('\\left(', c.pos) || c.src.startsWith('\\left[', c.pos)) {
+      c.pos += 6;
+      pushToken({ text: '(', kind: 'open' });
+      continue;
+    }
+    if (c.src.startsWith('\\right)', c.pos) || c.src.startsWith('\\right]', c.pos)) {
+      c.pos += 7;
+      pushToken({ text: ')', kind: 'close' });
+      continue;
+    }
+    if (c.src.startsWith('\\left', c.pos)) {
+      c.pos += 5;
+      continue;
+    }
+    if (c.src.startsWith('\\right', c.pos)) {
+      c.pos += 6;
+      continue;
+    }
+
+    if (ch === '(' || ch === '[') {
+      c.pos++;
+      pushToken({ text: '(', kind: 'open' });
+      continue;
+    }
+    if (ch === ')' || ch === ']') {
+      c.pos++;
+      pushToken({ text: ')', kind: 'close' });
+      continue;
+    }
+    if (ch === ',') {
+      c.pos++;
+      tokens.push({ text: ',', kind: 'comma' });
+      continue;
+    }
+    if (ch === '+' || ch === '-' || ch === '−') {
+      c.pos++;
+      tokens.push({ text: ch === '+' ? '+' : '-', kind: 'op' });
+      continue;
+    }
+    if (ch === '*' || ch === '×' || ch === '·') {
+      c.pos++;
+      tokens.push({ text: '*', kind: 'op' });
+      continue;
+    }
+    if (ch === '/' || ch === '÷') {
+      c.pos++;
+      tokens.push({ text: '/', kind: 'op' });
+      continue;
+    }
+    if (ch === '!') {
+      c.pos++;
+      const prev = tokens.pop();
+      if (prev) {
+        if (prev.kind === 'close') {
+          // Walk back to matching '('
+          let depth = 1;
+          const collected: ParsedToken[] = [prev];
+          while (tokens.length > 0 && depth > 0) {
+            const t = tokens.pop()!;
+            collected.unshift(t);
+            if (t.kind === 'close') depth++;
+            else if (t.kind === 'open') depth--;
+          }
+          const innerExpr = collected
+            .slice(1, -1)
+            .map((t) => t.text)
+            .join(' ');
+          pushToken({ text: `factorial(${innerExpr})`, kind: 'atom' });
+        } else {
+          pushToken({ text: `factorial(${prev.text})`, kind: 'atom' });
+        }
+      }
+      continue;
+    }
+
+    // Power ^
+    if (ch === '^') {
+      const expRaw = readPowerGroup(c) ?? '';
+      const expParsed = expRaw ? parseSideLatex(expRaw) : '';
+      const prev = tokens[tokens.length - 1];
+      if (prev && prev.kind === 'atom' && !prev.text.startsWith('(')) {
+        const needsParen = /[\s+\-*/]/.test(expParsed);
+        prev.text = `${prev.text}^${needsParen ? `(${expParsed})` : expParsed}`;
+      } else {
+        tokens.push({ text: `^(${expParsed})`, kind: 'op' });
+      }
+      continue;
+    }
+
+    // Braced group {...} (e.g., {a+b}^{2})
+    if (ch === '{') {
+      const grp = readBracedGroup(c) ?? '';
+      const parsedGrp = parseSideLatex(grp);
+      if (parsedGrp) {
+        const needsParen = /[\s+\-*/]/.test(parsedGrp);
+        pushToken({ text: needsParen ? `(${parsedGrp})` : parsedGrp, kind: 'atom' });
+      }
+      continue;
+    }
+
+    // Number literal
+    if (/[0-9.]/.test(ch)) {
+      const start = c.pos;
+      while (c.pos < c.src.length && /[0-9.]/.test(c.src[c.pos])) {
+        c.pos++;
+      }
+      pushToken({ text: c.src.slice(start, c.pos), kind: 'atom' });
+      continue;
+    }
+
+    // LaTeX command
+    if (ch === '\\') {
+      const cmd = readCommandName(c);
+      if (!cmd) continue;
+
+      if (cmd === 'cdot' || cmd === 'times' || cmd === 'ast') {
+        tokens.push({ text: '*', kind: 'op' });
+        continue;
+      }
+      if (cmd === 'div') {
+        tokens.push({ text: '/', kind: 'op' });
+        continue;
+      }
+      if (cmd === 'bmod' || cmd === 'pmod') {
+        tokens.push({ text: 'mod', kind: 'op' });
+        continue;
+      }
+
+      if (cmd === 'frac' || cmd === 'dfrac' || cmd === 'tfrac') {
+        const numRaw = readBracedGroup(c) ?? '';
+        const denRaw = readBracedGroup(c) ?? '';
+        const numParsed = parseSideLatex(numRaw) || '0';
+        const denParsed = parseSideLatex(denRaw) || '1';
+        const wrapNum = /[\s+\-*/]/.test(numParsed) ? `(${numParsed})` : numParsed;
+        const wrapDen = /[\s+\-*/]/.test(denParsed) ? `(${denParsed})` : denParsed;
+        pushToken({ text: `(${wrapNum} / ${wrapDen})`, kind: 'atom' });
+        continue;
+      }
+
+      if (cmd === 'sqrt') {
+        const rootIdx = readBracketGroup(c);
+        const radRaw = readBracedGroup(c) ?? '';
+        const radParsed = parseSideLatex(radRaw);
+        if (rootIdx !== null && rootIdx.trim() !== '') {
+          const idxParsed = parseSideLatex(rootIdx);
+          if (idxParsed === '3') {
+            pushToken({ text: `cbrt(${radParsed})`, kind: 'atom' });
+          } else {
+            pushToken({ text: `nthRoot(${radParsed}, ${idxParsed})`, kind: 'atom' });
+          }
+        } else {
+          pushToken({ text: `sqrt(${radParsed})`, kind: 'atom' });
+        }
+        continue;
+      }
+
+      // Named identifier groups: \mathit{Ek}, \mathrm{massa}, \text{harga}, \operatorname{mod}
+      if (
+        cmd === 'mathit' ||
+        cmd === 'mathrm' ||
+        cmd === 'text' ||
+        cmd === 'textbf' ||
+        cmd === 'textit' ||
+        cmd === 'operatorname'
+      ) {
+        const grp = (readBracedGroup(c) ?? '').trim();
+        if (!grp) continue;
+
+        if (cmd === 'operatorname' && grp === 'mod') {
+          tokens.push({ text: 'mod', kind: 'op' });
+          continue;
+        }
+
+        if (cmd === 'operatorname' && LATEX_FN_MAP[grp]) {
+          const sub = readSubscriptRaw(c);
+          const pow = readPowerGroup(c);
+          const argRaw = readParenthesizedRaw(c) ?? readBracedGroup(c);
+          const mappedFn = LATEX_FN_MAP[grp];
+          if (argRaw !== null) {
+            const inner = parseSideLatex(argRaw);
+            const call = sub ? `${mappedFn}(${inner}, ${parseSideLatex(sub)})` : `${mappedFn}(${inner})`;
+            if (pow) {
+              const p = parseSideLatex(pow);
+              pushToken({ text: `(${call})^(${p})`, kind: 'atom' });
+            } else {
+              pushToken({ text: call, kind: 'atom' });
+            }
+          } else {
+            pushToken({ text: mappedFn, kind: 'atom' });
+          }
+          continue;
+        }
+
+        const sub = readSubscriptRaw(c);
+        const fullIdent = sanitizeIdent(sub ? `${grp}_${sub}` : grp);
+        if (fullIdent) {
+          pushToken({ text: fullIdent, kind: 'atom' });
+        }
+        continue;
+      }
+
+      // Math functions: \sin, \cos, \ln, \log, \arcsin, etc.
+      if (LATEX_FN_MAP[cmd]) {
+        const mappedFn = LATEX_FN_MAP[cmd];
+        const sub = readSubscriptRaw(c);
+        const pow = readPowerGroup(c);
+
+        // Read argument: (...) or {...} or single atom
+        let argRaw = readParenthesizedRaw(c);
+        if (argRaw === null) {
+          const braced = readBracedGroup(c);
+          if (braced !== null) argRaw = braced;
+        }
+
+        let argExpr = argRaw !== null ? parseSideLatex(argRaw) : '';
+        if (argRaw === null) {
+          // Consume next factor (e.g., \sin x)
+          skipSpaces(c);
+          if (c.pos < c.src.length) {
+            if (c.src[c.pos] === '\\') {
+              const nextCmd = readCommandName(c);
+              argExpr = LATEX_GREEK_TO_IDENT[nextCmd] || nextCmd;
+            } else if (/[a-zA-Z0-9]/.test(c.src[c.pos])) {
+              const start = c.pos;
+              while (c.pos < c.src.length && /[0-9.]/.test(c.src[c.pos])) c.pos++;
+              if (c.pos === start) {
+                argExpr = c.src[c.pos++];
+              } else {
+                argExpr = c.src.slice(start, c.pos);
+              }
+            }
+          }
+        }
+
+        // Special cases: \sin^{-1}(x) -> asin(x), \log_{2}(x) -> log2(x), \log_{b}(x) -> log(x, b)
+        const powTrim = pow ? parseSideLatex(pow) : '';
+        if (powTrim === '-1' && (mappedFn === 'sin' || mappedFn === 'cos' || mappedFn === 'tan')) {
+          pushToken({ text: `a${mappedFn}(${argExpr})`, kind: 'atom' });
+          continue;
+        }
+
+        let callText: string;
+        if (mappedFn === 'log' && sub) {
+          const subExpr = parseSideLatex(sub);
+          callText = subExpr === '2' ? `log2(${argExpr})` : `log(${argExpr}, ${subExpr})`;
+        } else {
+          callText = `${mappedFn}(${argExpr})`;
+        }
+
+        if (powTrim) {
+          const wrapPow = /[\s+\-*/]/.test(powTrim) ? `(${powTrim})` : powTrim;
+          pushToken({ text: `(${callText})^${wrapPow}`, kind: 'atom' });
+        } else {
+          pushToken({ text: callText, kind: 'atom' });
+        }
+        continue;
+      }
+
+      // Greek symbol commands
+      if (LATEX_GREEK_TO_IDENT[cmd]) {
+        const sub = readSubscriptRaw(c);
+        const base = LATEX_GREEK_TO_IDENT[cmd];
+        const ident = sub ? sanitizeIdent(`${base}_${sub}`) : base;
+        pushToken({ text: ident, kind: 'atom' });
+        continue;
+      }
+
+      if (cmd === 'exponentialE') {
+        pushToken({ text: 'e', kind: 'atom' });
+        continue;
+      }
+      if (cmd === 'imaginaryI') {
+        pushToken({ text: 'i', kind: 'atom' });
+        continue;
+      }
+
+      // Fallback unknown command name as identifier if alphabetical
+      if (/^[a-zA-Z]+$/.test(cmd)) {
+        pushToken({ text: cmd, kind: 'atom' });
+      }
+      continue;
+    }
+
+    // Alphabetical characters (check known function/constant prefixes first, else single letter + optional subscript)
+    if (/[a-zA-Z]/.test(ch)) {
+      let matchedKeyword = '';
+      for (const fn of KNOWN_MATHJS_FUNCTIONS) {
+        if (
+          c.src.startsWith(fn, c.pos) &&
+          !/[a-zA-Z0-9_]/.test(c.src[c.pos + fn.length] || '')
+        ) {
+          matchedKeyword = fn;
+          break;
+        }
+      }
+      if (matchedKeyword) {
+        c.pos += matchedKeyword.length;
+        const argRaw = readParenthesizedRaw(c);
+        if (argRaw !== null) {
+          pushToken({ text: `${matchedKeyword}(${parseSideLatex(argRaw)})`, kind: 'atom' });
+        } else {
+          pushToken({ text: matchedKeyword, kind: 'atom' });
+        }
+        continue;
+      }
+
+      let matchedConst = '';
+      for (const k of KNOWN_CONSTANTS) {
+        if (
+          c.src.startsWith(k, c.pos) &&
+          !/[a-zA-Z0-9_]/.test(c.src[c.pos + k.length] || '')
+        ) {
+          matchedConst = k;
+          break;
+        }
+      }
+      if (matchedConst) {
+        c.pos += matchedConst.length;
+        pushToken({ text: matchedConst, kind: 'atom' });
+        continue;
+      }
+
+      const letter = c.src[c.pos++];
+      const sub = readSubscriptRaw(c);
+      const ident = sub ? sanitizeIdent(`${letter}_${sub}`) : letter;
+      pushToken({ text: ident, kind: 'atom' });
+      continue;
+    }
+
+    // Unknown symbol: advance to prevent infinite loop
+    c.pos++;
+  }
+
+  // Reconstruct spaced expression string
+  let out = '';
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    const prev = tokens[i - 1];
+    if (!prev) {
+      out += tok.text;
+      continue;
+    }
+    if (tok.kind === 'comma') {
+      out += ', ';
+      continue;
+    }
+    if (prev.kind === 'comma') {
+      out += tok.text;
+      continue;
+    }
+    if (prev.kind === 'open' || tok.kind === 'close') {
+      out += tok.text;
+      continue;
+    }
+    if (tok.text.startsWith('^')) {
+      out += tok.text;
+      continue;
+    }
+    if (prev.kind === 'op' && prev.text === '-' && (i === 1 || tokens[i - 2]?.kind === 'op' || tokens[i - 2]?.kind === 'open' || tokens[i - 2]?.kind === 'comma')) {
+      // Unary minus attached to next token
+      out += tok.text;
+      continue;
+    }
+    out += ` ${tok.text}`;
+  }
+
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Converts a MathLive LaTeX expression or equation (`LHS = RHS`) into clean mathjs syntax.
+ */
+export function latexToExpression(rawLatex: string): string {
+  const cleaned = rawLatex
+    .replace(/\\placeholder(?:\[[^\]]*\])?\{[^}]*\}/g, '')
+    .trim();
+  if (!cleaned) return '';
+
+  // Split top-level '='
+  const sides: string[] = [];
+  let braceDepth = 0;
+  let lastSplit = 0;
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === '{') braceDepth++;
+    else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === '=' && braceDepth === 0) {
+      sides.push(cleaned.slice(lastSplit, i));
+      lastSplit = i + 1;
+    }
+  }
+  sides.push(cleaned.slice(lastSplit));
+
+  if (sides.length > 1) {
+    return sides.map((s) => parseSideLatex(s)).join(' = ').trim();
+  }
+
+  return parseSideLatex(cleaned);
+}

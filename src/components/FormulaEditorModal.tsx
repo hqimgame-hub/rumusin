@@ -6,6 +6,9 @@ import {
   AlertCircle,
   Delete,
   Eraser,
+  Keyboard,
+  Sigma,
+  Code2,
 } from 'lucide-react';
 import { useFirebase } from '../context/FirebaseContext';
 import {
@@ -15,6 +18,15 @@ import {
   solveEquation,
   validateExpression,
 } from '../lib/mathEngine';
+import {
+  expressionToLatex,
+  latexToExpression,
+  variableToLatex,
+} from '../lib/latexMathBridge';
+import {
+  MathLiveField,
+  type MathLiveFieldHandle,
+} from './MathLiveField';
 import {
   BLUEPRINT_LIMITS,
   type CustomFormula,
@@ -35,6 +47,7 @@ type OpTab = 'dasar' | 'pangkat' | 'trigonometri' | 'logaritma';
 interface OpButton {
   label: string;
   insert: string;
+  latexInsert: string;
   wrapPrefix?: string;
   wrapSuffix?: string;
   cursorOffset: number;
@@ -44,55 +57,55 @@ interface OpButton {
 const QUICK_VARIABLE_PRESETS = ['x', 'y', 'z', 'a', 'b', 'n', 'r', 't', 'm', 'v'];
 
 const BASIC_OPERATORS: OpButton[] = [
-  { label: '=', insert: ' = ', cursorOffset: 0, hint: 'Tanda sama dengan (persamaan lengkap, mis. F = m * a)' },
-  { label: '+', insert: ' + ', cursorOffset: 0, hint: 'Tambah' },
-  { label: '−', insert: ' - ', cursorOffset: 0, hint: 'Kurang' },
-  { label: '×', insert: ' * ', cursorOffset: 0, hint: 'Kali' },
-  { label: '÷', insert: ' / ', cursorOffset: 0, hint: 'Bagi' },
-  { label: '^', insert: '^', cursorOffset: 0, hint: 'Pangkat' },
-  { label: '( )', insert: '()', wrapPrefix: '(', wrapSuffix: ')', cursorOffset: 1, hint: 'Kurung (atau bungkus teks terpilih)' },
-  { label: 'mod', insert: ' mod ', cursorOffset: 0, hint: 'Sisa bagi (modulo)' },
+  { label: '=', insert: ' = ', latexInsert: '=', cursorOffset: 0, hint: 'Tanda sama dengan (persamaan lengkap, mis. F = m * a)' },
+  { label: '+', insert: ' + ', latexInsert: '+', cursorOffset: 0, hint: 'Tambah' },
+  { label: '−', insert: ' - ', latexInsert: '-', cursorOffset: 0, hint: 'Kurang' },
+  { label: '×', insert: ' * ', latexInsert: '\\cdot', cursorOffset: 0, hint: 'Kali' },
+  { label: '÷', insert: ' / ', latexInsert: '\\frac{#@}{#?}', cursorOffset: 0, hint: 'Bagi / Pecahan' },
+  { label: '^', insert: '^', latexInsert: '^{#?}', cursorOffset: 0, hint: 'Pangkat' },
+  { label: '( )', insert: '()', latexInsert: '\\left(#0\\right)', wrapPrefix: '(', wrapSuffix: ')', cursorOffset: 1, hint: 'Kurung (atau bungkus teks terpilih)' },
+  { label: 'mod', insert: ' mod ', latexInsert: '\\operatorname{mod}', cursorOffset: 0, hint: 'Sisa bagi (modulo)' },
 ];
 
 const OPERATION_GROUPS: Record<OpTab, OpButton[]> = {
   dasar: [
-    { label: 'π', insert: 'pi', cursorOffset: 0, hint: 'Konstanta Pi (3.14159...)' },
-    { label: 'e', insert: 'e', cursorOffset: 0, hint: 'Bilangan Euler (2.71828...)' },
-    { label: 'φ', insert: 'phi', cursorOffset: 0, hint: 'Rasio Emas (1.61803...)' },
-    { label: '|x|', insert: 'abs()', wrapPrefix: 'abs(', wrapSuffix: ')', cursorOffset: 1, hint: 'Nilai mutlak' },
-    { label: 'round', insert: 'round()', wrapPrefix: 'round(', wrapSuffix: ')', cursorOffset: 1, hint: 'Pembulatan terdekat' },
-    { label: 'floor', insert: 'floor()', wrapPrefix: 'floor(', wrapSuffix: ')', cursorOffset: 1, hint: 'Pembulatan ke bawah' },
-    { label: 'ceil', insert: 'ceil()', wrapPrefix: 'ceil(', wrapSuffix: ')', cursorOffset: 1, hint: 'Pembulatan ke atas' },
-    { label: 'min(a,b)', insert: 'min(, )', cursorOffset: 3, hint: 'Nilai terkecil' },
-    { label: 'max(a,b)', insert: 'max(, )', cursorOffset: 3, hint: 'Nilai terbesar' },
+    { label: 'π', insert: 'pi', latexInsert: '\\pi', cursorOffset: 0, hint: 'Konstanta Pi (3.14159...)' },
+    { label: 'e', insert: 'e', latexInsert: 'e', cursorOffset: 0, hint: 'Bilangan Euler (2.71828...)' },
+    { label: 'φ', insert: 'phi', latexInsert: '\\phi', cursorOffset: 0, hint: 'Rasio Emas (1.61803...)' },
+    { label: '|x|', insert: 'abs()', latexInsert: '\\left|#0\\right|', wrapPrefix: 'abs(', wrapSuffix: ')', cursorOffset: 1, hint: 'Nilai mutlak' },
+    { label: 'round', insert: 'round()', latexInsert: '\\operatorname{round}\\left(#0\\right)', wrapPrefix: 'round(', wrapSuffix: ')', cursorOffset: 1, hint: 'Pembulatan terdekat' },
+    { label: 'floor', insert: 'floor()', latexInsert: '\\operatorname{floor}\\left(#0\\right)', wrapPrefix: 'floor(', wrapSuffix: ')', cursorOffset: 1, hint: 'Pembulatan ke bawah' },
+    { label: 'ceil', insert: 'ceil()', latexInsert: '\\operatorname{ceil}\\left(#0\\right)', wrapPrefix: 'ceil(', wrapSuffix: ')', cursorOffset: 1, hint: 'Pembulatan ke atas' },
+    { label: 'min(a,b)', insert: 'min(, )', latexInsert: '\\operatorname{min}\\left(#0, #?\\right)', cursorOffset: 3, hint: 'Nilai terkecil' },
+    { label: 'max(a,b)', insert: 'max(, )', latexInsert: '\\operatorname{max}\\left(#0, #?\\right)', cursorOffset: 3, hint: 'Nilai terbesar' },
   ],
   pangkat: [
-    { label: 'x²', insert: '^2', cursorOffset: 0, hint: 'Kuadrat' },
-    { label: 'x³', insert: '^3', cursorOffset: 0, hint: 'Kubik' },
-    { label: 'xʸ', insert: '^', cursorOffset: 0, hint: 'Pangkat bebas' },
-    { label: '√(x)', insert: 'sqrt()', wrapPrefix: 'sqrt(', wrapSuffix: ')', cursorOffset: 1, hint: 'Akar kuadrat' },
-    { label: '∛(x)', insert: 'cbrt()', wrapPrefix: 'cbrt(', wrapSuffix: ')', cursorOffset: 1, hint: 'Akar pangkat tiga' },
-    { label: 'ⁿ√(x)', insert: 'nthRoot(, )', cursorOffset: 3, hint: 'Akar pangkat n: nthRoot(x, n)' },
-    { label: '1/x', insert: '1 / ()', wrapPrefix: '1 / (', wrapSuffix: ')', cursorOffset: 1, hint: 'Kebalikan (1 per x)' },
-    { label: 'n!', insert: 'factorial()', wrapPrefix: 'factorial(', wrapSuffix: ')', cursorOffset: 1, hint: 'Faktorial' },
+    { label: 'x²', insert: '^2', latexInsert: '^{2}', cursorOffset: 0, hint: 'Kuadrat' },
+    { label: 'x³', insert: '^3', latexInsert: '^{3}', cursorOffset: 0, hint: 'Kubik' },
+    { label: 'xʸ', insert: '^', latexInsert: '^{#?}', cursorOffset: 0, hint: 'Pangkat bebas' },
+    { label: '√(x)', insert: 'sqrt()', latexInsert: '\\sqrt{#0}', wrapPrefix: 'sqrt(', wrapSuffix: ')', cursorOffset: 1, hint: 'Akar kuadrat' },
+    { label: '∛(x)', insert: 'cbrt()', latexInsert: '\\sqrt[3]{#0}', wrapPrefix: 'cbrt(', wrapSuffix: ')', cursorOffset: 1, hint: 'Akar pangkat tiga' },
+    { label: 'ⁿ√(x)', insert: 'nthRoot(, )', latexInsert: '\\sqrt[#?]{#0}', cursorOffset: 3, hint: 'Akar pangkat n: nthRoot(x, n)' },
+    { label: '1/x', insert: '1 / ()', latexInsert: '\\frac{1}{#0}', wrapPrefix: '1 / (', wrapSuffix: ')', cursorOffset: 1, hint: 'Kebalikan (1 per x)' },
+    { label: 'n!', insert: 'factorial()', latexInsert: '{#0}!', wrapPrefix: 'factorial(', wrapSuffix: ')', cursorOffset: 1, hint: 'Faktorial' },
   ],
   trigonometri: [
-    { label: 'sin(x)', insert: 'sin()', wrapPrefix: 'sin(', wrapSuffix: ')', cursorOffset: 1, hint: 'Sinus' },
-    { label: 'cos(x)', insert: 'cos()', wrapPrefix: 'cos(', wrapSuffix: ')', cursorOffset: 1, hint: 'Kosinus' },
-    { label: 'tan(x)', insert: 'tan()', wrapPrefix: 'tan(', wrapSuffix: ')', cursorOffset: 1, hint: 'Tangen' },
-    { label: 'asin(x)', insert: 'asin()', wrapPrefix: 'asin(', wrapSuffix: ')', cursorOffset: 1, hint: 'Arc sinus' },
-    { label: 'acos(x)', insert: 'acos()', wrapPrefix: 'acos(', wrapSuffix: ')', cursorOffset: 1, hint: 'Arc kosinus' },
-    { label: 'atan(x)', insert: 'atan()', wrapPrefix: 'atan(', wrapSuffix: ')', cursorOffset: 1, hint: 'Arc tangen' },
-    { label: 'sinh(x)', insert: 'sinh()', wrapPrefix: 'sinh(', wrapSuffix: ')', cursorOffset: 1, hint: 'Sinus hiperbolik' },
-    { label: 'cosh(x)', insert: 'cosh()', wrapPrefix: 'cosh(', wrapSuffix: ')', cursorOffset: 1, hint: 'Kosinus hiperbolik' },
+    { label: 'sin(x)', insert: 'sin()', latexInsert: '\\sin\\left(#0\\right)', wrapPrefix: 'sin(', wrapSuffix: ')', cursorOffset: 1, hint: 'Sinus' },
+    { label: 'cos(x)', insert: 'cos()', latexInsert: '\\cos\\left(#0\\right)', wrapPrefix: 'cos(', wrapSuffix: ')', cursorOffset: 1, hint: 'Kosinus' },
+    { label: 'tan(x)', insert: 'tan()', latexInsert: '\\tan\\left(#0\\right)', wrapPrefix: 'tan(', wrapSuffix: ')', cursorOffset: 1, hint: 'Tangen' },
+    { label: 'asin(x)', insert: 'asin()', latexInsert: '\\arcsin\\left(#0\\right)', wrapPrefix: 'asin(', wrapSuffix: ')', cursorOffset: 1, hint: 'Arc sinus' },
+    { label: 'acos(x)', insert: 'acos()', latexInsert: '\\arccos\\left(#0\\right)', wrapPrefix: 'acos(', wrapSuffix: ')', cursorOffset: 1, hint: 'Arc kosinus' },
+    { label: 'atan(x)', insert: 'atan()', latexInsert: '\\arctan\\left(#0\\right)', wrapPrefix: 'atan(', wrapSuffix: ')', cursorOffset: 1, hint: 'Arc tangen' },
+    { label: 'sinh(x)', insert: 'sinh()', latexInsert: '\\sinh\\left(#0\\right)', wrapPrefix: 'sinh(', wrapSuffix: ')', cursorOffset: 1, hint: 'Sinus hiperbolik' },
+    { label: 'cosh(x)', insert: 'cosh()', latexInsert: '\\cosh\\left(#0\\right)', wrapPrefix: 'cosh(', wrapSuffix: ')', cursorOffset: 1, hint: 'Kosinus hiperbolik' },
   ],
   logaritma: [
-    { label: 'ln(x)', insert: 'ln()', wrapPrefix: 'ln(', wrapSuffix: ')', cursorOffset: 1, hint: 'Logaritma natural (basis e)' },
-    { label: 'log(x)', insert: 'log()', wrapPrefix: 'log(', wrapSuffix: ')', cursorOffset: 1, hint: 'Logaritma basis 10' },
-    { label: 'log2(x)', insert: 'log2()', wrapPrefix: 'log2(', wrapSuffix: ')', cursorOffset: 1, hint: 'Logaritma basis 2' },
-    { label: 'logₙ(x)', insert: 'log(, )', cursorOffset: 3, hint: 'Logaritma basis bebas: log(x, basis)' },
-    { label: 'eˣ', insert: 'exp()', wrapPrefix: 'exp(', wrapSuffix: ')', cursorOffset: 1, hint: 'Eksponensial e^x' },
-    { label: '10ˣ', insert: '10^()', wrapPrefix: '10^(', wrapSuffix: ')', cursorOffset: 1, hint: 'Sepuluh pangkat x' },
+    { label: 'ln(x)', insert: 'ln()', latexInsert: '\\ln\\left(#0\\right)', wrapPrefix: 'ln(', wrapSuffix: ')', cursorOffset: 1, hint: 'Logaritma natural (basis e)' },
+    { label: 'log(x)', insert: 'log()', latexInsert: '\\log\\left(#0\\right)', wrapPrefix: 'log(', wrapSuffix: ')', cursorOffset: 1, hint: 'Logaritma basis 10' },
+    { label: 'log2(x)', insert: 'log2()', latexInsert: '\\log_{2}\\left(#0\\right)', wrapPrefix: 'log2(', wrapSuffix: ')', cursorOffset: 1, hint: 'Logaritma basis 2' },
+    { label: 'logₙ(x)', insert: 'log(, )', latexInsert: '\\log_{#?}\\left(#0\\right)', cursorOffset: 3, hint: 'Logaritma basis bebas: log(x, basis)' },
+    { label: 'eˣ', insert: 'exp()', latexInsert: 'e^{#0}', wrapPrefix: 'exp(', wrapSuffix: ')', cursorOffset: 1, hint: 'Eksponensial e^x' },
+    { label: '10ˣ', insert: '10^()', latexInsert: '10^{#0}', wrapPrefix: '10^(', wrapSuffix: ')', cursorOffset: 1, hint: 'Sepuluh pangkat x' },
   ],
 };
 
@@ -134,22 +147,33 @@ export function FormulaEditorModal({
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [editorMode, setEditorMode] = useState<'visual' | 'text'>('visual');
+  const [latexValue, setLatexValue] = useState('');
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   const exprInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const mathFieldRef = useRef<MathLiveFieldHandle | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      mathFieldRef.current?.hideKeyboard();
+      setKeyboardOpen(false);
+      return;
+    }
     setFormError(null);
     setCustomVarError(null);
     setCustomVarName('');
     setCustomVarLabel('');
     setShowNewCategory(false);
     setNewCategoryName('');
+    setEditorMode('visual');
+    setKeyboardOpen(false);
 
     if (editingFormula) {
       setName(editingFormula.name);
       setCategoryId(editingFormula.categoryId);
       setExpression(editingFormula.expression);
+      setLatexValue(expressionToLatex(editingFormula.expression));
       setDescription(editingFormula.description);
       setResultUnit(editingFormula.resultUnit);
       setIsPinned(editingFormula.isPinned);
@@ -166,6 +190,7 @@ export function FormulaEditorModal({
       setName('');
       setCategoryId(defaultCategoryId || categories[0]?.id || '');
       setExpression(initialExpression);
+      setLatexValue(expressionToLatex(initialExpression));
       setDescription('');
       setResultUnit('');
       setIsPinned(false);
@@ -231,6 +256,25 @@ export function FormulaEditorModal({
     return evaluateExpression(expression, scope, angleUnit);
   }, [validation.valid, validation.isEquation, detectedVariables, activePreviewTarget, expression, angleUnit]);
 
+  const handleMathLiveChange = (nextLatex: string) => {
+    setLatexValue(nextLatex);
+    setExpression(latexToExpression(nextLatex));
+  };
+
+  const handleSwitchEditorMode = (nextMode: 'visual' | 'text') => {
+    if (nextMode === editorMode) return;
+    if (nextMode === 'text') {
+      mathFieldRef.current?.hideKeyboard();
+      setKeyboardOpen(false);
+      setEditorMode('text');
+      requestAnimationFrame(() => exprInputRef.current?.focus());
+    } else {
+      setLatexValue(expressionToLatex(expression));
+      setEditorMode('visual');
+      requestAnimationFrame(() => mathFieldRef.current?.focus());
+    }
+  };
+
   const insertToken = (
     token: string,
     cursorOffset = 0,
@@ -266,7 +310,19 @@ export function FormulaEditorModal({
     });
   };
 
+  const handleInsertOpButton = (op: OpButton) => {
+    if (editorMode === 'visual') {
+      mathFieldRef.current?.insertLatex(op.latexInsert);
+      return;
+    }
+    insertToken(op.insert, op.cursorOffset, op.wrapPrefix, op.wrapSuffix);
+  };
+
   const handleBackspaceExpression = () => {
+    if (editorMode === 'visual') {
+      mathFieldRef.current?.backspace();
+      return;
+    }
     const el = exprInputRef.current;
     if (!el) {
       setExpression((prev) => prev.slice(0, -1));
@@ -291,7 +347,21 @@ export function FormulaEditorModal({
     }
   };
 
+  const handleClearExpression = () => {
+    if (editorMode === 'visual') {
+      mathFieldRef.current?.clear();
+      return;
+    }
+    setExpression('');
+    setLatexValue('');
+    exprInputRef.current?.focus();
+  };
+
   const handleInsertVariable = (varName: string) => {
+    if (editorMode === 'visual') {
+      mathFieldRef.current?.insertLatex(variableToLatex(varName));
+      return;
+    }
     const el = exprInputRef.current;
     const pos = el?.selectionStart ?? expression.length;
     const prevChar = pos > 0 ? expression[pos - 1] : '';
@@ -410,6 +480,12 @@ export function FormulaEditorModal({
     }
   };
 
+  const handleCloseModal = () => {
+    mathFieldRef.current?.hideKeyboard();
+    setKeyboardOpen(false);
+    onClose();
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -429,7 +505,7 @@ export function FormulaEditorModal({
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseModal}
             aria-label="Tutup editor rumus"
             className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
@@ -437,7 +513,12 @@ export function FormulaEditorModal({
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
+        <form
+          onSubmit={(e) => void handleSubmit(e)}
+          className={`flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 transition-[padding] ${
+            keyboardOpen ? 'pb-64 sm:pb-56' : ''
+          }`}
+        >
           {/* Nama & Kategori */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block space-y-1.5">
@@ -601,32 +682,80 @@ export function FormulaEditorModal({
             </div>
 
             {/* Expression Input Box */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label
                   htmlFor="formula-expression-input"
                   className="text-sm font-semibold text-slate-800 dark:text-slate-200"
                 >
                   2. Susun Ekspresi Matematika
                 </label>
-                <div className="flex items-center gap-1.5">
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div
+                    className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/80 dark:bg-[#0F141F] border border-slate-200 dark:border-slate-800"
+                    role="group"
+                    aria-label="Mode editor rumus"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchEditorMode('visual')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                        editorMode === 'visual'
+                          ? 'bg-white dark:bg-[#161E2E] text-sky-600 dark:text-sky-400 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      <Sigma className="w-3.5 h-3.5" />
+                      <span>Visual</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchEditorMode('text')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                        editorMode === 'text'
+                          ? 'bg-white dark:bg-[#161E2E] text-sky-600 dark:text-sky-400 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      <Code2 className="w-3.5 h-3.5" />
+                      <span>Teks</span>
+                    </button>
+                  </div>
+
+                  {editorMode === 'visual' && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => mathFieldRef.current?.toggleKeyboard()}
+                      title="Buka atau tutup keyboard matematika visual MathLive"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                        keyboardOpen
+                          ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <Keyboard className="w-4 h-4" />
+                      <span>{keyboardOpen ? 'Tutup Keyboard' : 'Keyboard'}</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={handleBackspaceExpression}
                     title="Hapus satu karakter"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs sm:text-sm text-slate-600 dark:text-slate-300 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs sm:text-sm text-slate-600 dark:text-slate-300 cursor-pointer"
                   >
                     <Delete className="w-3.5 h-3.5" />
                     <span>Hapus</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setExpression('');
-                      exprInputRef.current?.focus();
-                    }}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleClearExpression}
                     title="Kosongkan ekspresi"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs sm:text-sm text-rose-600 dark:text-rose-400 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs sm:text-sm text-rose-600 dark:text-rose-400 cursor-pointer"
                   >
                     <Eraser className="w-3.5 h-3.5" />
                     <span>Bersihkan</span>
@@ -634,18 +763,40 @@ export function FormulaEditorModal({
                 </div>
               </div>
 
-              <textarea
-                id="formula-expression-input"
-                ref={exprInputRef}
-                rows={2}
-                maxLength={BLUEPRINT_LIMITS.FORMULA_EXPR_MAX}
-                placeholder="Contoh: F = m * a  atau  Ek = 0.5 * m * v^2"
-                value={expression}
-                onChange={(e) => setExpression(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] font-mono text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
-              />
+              {editorMode === 'visual' ? (
+                <div className="space-y-1.5">
+                  <MathLiveField
+                    id="formula-expression-input"
+                    ref={mathFieldRef}
+                    value={latexValue}
+                    placeholder="Contoh: F = m · a  atau  Ek = ½ · m · v²"
+                    onChange={handleMathLiveChange}
+                    onKeyboardVisibilityChange={setKeyboardOpen}
+                  />
+                  {expression.trim() !== '' && (
+                    <div className="flex flex-wrap items-center gap-1.5 px-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                      <span>Sintaks terjemahan:</span>
+                      <code className="font-mono text-slate-700 dark:text-slate-300 break-all">
+                        {expression}
+                      </code>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <textarea
+                  id="formula-expression-input"
+                  ref={exprInputRef}
+                  rows={2}
+                  maxLength={BLUEPRINT_LIMITS.FORMULA_EXPR_MAX}
+                  placeholder="Contoh: F = m * a  atau  Ek = 0.5 * m * v^2"
+                  value={expression}
+                  onChange={(e) => setExpression(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] font-mono text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+                />
+              )}
+
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                Tulis persamaan lengkap dengan tanda <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">=</span> (misal <span className="font-mono">F = m * a</span>) agar rumus dapat digunakan untuk mencari variabel mana saja.
+                Tulis persamaan lengkap dengan tanda <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">=</span> (misal <span className="font-mono">F = m · a</span>) agar rumus dapat digunakan untuk mencari variabel mana saja.
               </p>
             </div>
 
@@ -692,9 +843,7 @@ export function FormulaEditorModal({
                     key={op.label}
                     type="button"
                     title={op.hint}
-                    onClick={() =>
-                      insertToken(op.insert, op.cursorOffset, op.wrapPrefix, op.wrapSuffix)
-                    }
+                    onClick={() => handleInsertOpButton(op)}
                     className="min-h-[42px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-base font-semibold text-sky-700 dark:text-sky-400 transition-colors cursor-pointer flex items-center justify-center"
                   >
                     {op.label}
@@ -709,9 +858,7 @@ export function FormulaEditorModal({
                     key={fn.label}
                     type="button"
                     title={fn.hint}
-                    onClick={() =>
-                      insertToken(fn.insert, fn.cursorOffset, fn.wrapPrefix, fn.wrapSuffix)
-                    }
+                    onClick={() => handleInsertOpButton(fn)}
                     className="px-3 py-2 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-xs sm:text-sm text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
                   >
                     {fn.label}
@@ -888,7 +1035,7 @@ export function FormulaEditorModal({
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleCloseModal}
               className="min-h-[42px] px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               Batal

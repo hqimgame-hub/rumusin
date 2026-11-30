@@ -27,3 +27,86 @@
     font-variant-numeric: tabular-nums;
   }
 }
+
+/* MathLive Editor & Virtual Keyboard Theme */
+:root {
+  --keyboard-zindex: 120;
+  --keyboard-accent-color: #0284c7;
+  --keyboard-background: #f1f5f9;
+  --keyboard-border: #cbd5e1;
+  --keyboard-toolbar-background: #e2e8f0;
+  --keyboard-toolbar-text: #475569;
+  --keyboard-toolbar-text-active: #0284c7;
+}
+
+.dark {
+  --keyboard-accent-color: #38bdf8;
+  --keyboard-background: #0b111d;
+  --keyboard-border: #1e293b;
+  --keyboard-horizontal-rule: #1e293b;
+  --keyboard-toolbar-background: #07090e;
+  --keyboard-toolbar-background-hover: #1e293b;
+  --keyboard-toolbar-background-selected: #162235;
+  --keyboard-toolbar-text: #94a3b8;
+  --keyboard-toolbar-text-active: #38bdf8;
+  --keycap-background: #131c2e;
+  --keycap-background-hover: #1e293b;
+  --keycap-background-active: #0284c7;
+  --keycap-background-pressed: #0369a1;
+  --keycap-border: #1e293b;
+  --keycap-border-bottom: #0f172a;
+  --keycap-text: #f1f5f9;
+  --keycap-text-hover: #ffffff;
+  --keycap-text-active: #ffffff;
+  --keycap-text-pressed: #ffffff;
+  --keycap-secondary-background: #0f172a;
+  --keycap-secondary-background-hover: #1e293b;
+  --keycap-secondary-border: #1e293b;
+  --keycap-secondary-border-bottom: #090d16;
+  --keycap-secondary-text: #cbd5e1;
+  --keycap-primary-background: #0284c7;
+  --keycap-primary-background-hover: #0369a1;
+  --keycap-primary-text: #ffffff;
+  --keycap-shift-color: #38bdf8;
+}
+
+math-field {
+  display: block;
+  width: 100%;
+  min-height: 54px;
+  padding: 10px 14px;
+  font-size: 1.25rem;
+  line-height: 1.5;
+  background: transparent;
+  color: #0f172a;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  --hue: 199;
+  --caret-color: #0284c7;
+  --selection-background-color: rgba(14, 165, 233, 0.22);
+  --selection-color: #0f172a;
+  --placeholder-color: #64748b;
+  --placeholder-opacity: 0.6;
+  --contains-highlight-background-color: rgba(14, 165, 233, 0.08);
+}
+
+.dark math-field {
+  color: #f1f5f9;
+  --caret-color: #38bdf8;
+  --selection-background-color: rgba(56, 189, 248, 0.26);
+  --selection-color: #f8fafc;
+  --placeholder-color: #94a3b8;
+  --placeholder-opacity: 0.55;
+  --contains-highlight-background-color: rgba(56, 189, 248, 0.12);
+}
+
+math-field::part(menu-toggle),
+math-field::part(virtual-keyboard-toggle) {
+  display: none;
+}
+
+math-field:focus-within {
+  outline: none;
+}
+
