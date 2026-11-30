@@ -212,7 +212,7 @@ export function FormulaRunner({
     <div className="space-y-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2 truncate">
+          <div className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 flex items-center gap-2 truncate">
             <span>{categoryName}</span>
             {activeResultUnit && (
               <>
@@ -221,11 +221,11 @@ export function FormulaRunner({
               </>
             )}
           </div>
-          <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100 mt-0.5 truncate">
+          <h3 className="text-lg sm:text-xl font-display font-semibold text-slate-900 dark:text-slate-100 mt-0.5 truncate">
             {formula.name}
           </h3>
           {formula.description && (
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
               {formula.description}
             </p>
           )}
@@ -235,29 +235,30 @@ export function FormulaRunner({
           type="button"
           onClick={() => onEditFormula(formula)}
           title="Edit rumus"
-          className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+          aria-label="Edit rumus"
+          className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
         >
-          <Pencil className="w-3.5 h-3.5" />
+          <Pencil className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-[#07090E] border border-slate-200 dark:border-slate-800 font-mono text-xs text-slate-800 dark:text-slate-200 overflow-x-auto">
+      <div className="px-4 py-3 rounded-lg bg-slate-50 dark:bg-[#07090E] border border-slate-200 dark:border-slate-800 font-mono text-sm sm:text-base text-slate-800 dark:text-slate-200 overflow-x-auto">
         {formula.expression}
       </div>
 
       {parsedExpr.isEquation && variableFields.length > 1 && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+            <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
               Variabel yang Dicari
             </span>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              Pilih variabel mana pun untuk dihitung dari variabel lainnya
+            <span className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+              Pilih variabel mana pun untuk dihitung
             </span>
           </div>
 
           <div
-            className="flex flex-wrap gap-1.5 p-1 rounded-lg bg-slate-100 dark:bg-[#07090E] border border-slate-200 dark:border-slate-800"
+            className="flex flex-wrap gap-1.5 p-1.5 rounded-lg bg-slate-100 dark:bg-[#07090E] border border-slate-200 dark:border-slate-800"
             role="radiogroup"
             aria-label="Variabel yang dicari"
           >
@@ -270,7 +271,7 @@ export function FormulaRunner({
                   role="radio"
                   aria-checked={isSelected}
                   onClick={() => handleSelectTargetVar(field.name)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                  className={`min-h-[40px] px-3.5 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                     isSelected
                       ? 'bg-white dark:bg-[#161E2E] text-sky-600 dark:text-sky-400 shadow-xs border border-sky-500/30'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 border border-transparent'
@@ -278,7 +279,7 @@ export function FormulaRunner({
                 >
                   <span className="font-mono font-semibold">{field.name}</span>
                   {field.label !== field.name && (
-                    <span className="text-[11px] opacity-80">· {field.label}</span>
+                    <span className="text-xs sm:text-sm opacity-80">· {field.label}</span>
                   )}
                 </button>
               );
@@ -291,30 +292,30 @@ export function FormulaRunner({
         inputFields.length > 0 ? (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
                 Parameter Masukan
               </span>
               <button
                 type="button"
                 onClick={handleResetDefaults}
-                className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs sm:text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer py-1"
               >
-                <RotateCcw className="w-3 h-3" />
+                <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset default</span>
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {inputFields.map((field) => (
-                <label key={field.name} className="block space-y-1">
-                  <span className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-                    <span className="truncate">
+                <label key={field.name} className="block space-y-1.5">
+                  <span className="flex items-center justify-between gap-2 text-sm text-slate-600 dark:text-slate-400">
+                    <span className="truncate font-medium">
                       {field.label !== field.name
                         ? `${field.label} (${field.name})`
                         : field.name}
                     </span>
                     {field.unit && (
-                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                      <span className="font-mono text-xs text-slate-500 dark:text-slate-400 shrink-0">
                         {field.unit}
                       </span>
                     )}
@@ -327,40 +328,40 @@ export function FormulaRunner({
                       setValues((prev) => ({ ...prev, [field.name]: e.target.value }))
                     }
                     placeholder="0"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#07090E] font-mono text-sm text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#07090E] font-mono text-base sm:text-sm text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
                   />
                 </label>
               ))}
             </div>
           </div>
         ) : (
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-sm text-slate-500 dark:text-slate-400">
             Persamaan satu variabel diselesaikan langsung tanpa masukan tambahan.
           </p>
         )
       ) : (
-        <p className="text-xs text-slate-500 dark:text-slate-400">
+        <p className="text-sm text-slate-500 dark:text-slate-400">
           Rumus konstanta tanpa variabel masukan.
         </p>
       )}
 
-      <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-        <div className="flex items-baseline justify-between gap-4">
+      <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
           <div className="min-w-0">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+            <span className="text-sm font-medium text-slate-500 dark:text-slate-400 block">
               {parsedExpr.isEquation && targetField
                 ? `Hasil (${targetField.label !== targetField.name ? targetField.label : targetField.name})`
                 : 'Hasil Perhitungan'}
             </span>
           </div>
-          <div className="text-right min-w-0">
+          <div className="text-right min-w-0 ml-auto">
             {parsedExpr.isEquation && activeTargetVar && (
-              <span className="text-lg font-mono font-semibold text-slate-500 dark:text-slate-400 mr-2">
+              <span className="text-lg sm:text-xl font-mono font-semibold text-slate-500 dark:text-slate-400 mr-2">
                 {activeTargetVar} =
               </span>
             )}
             <span
-              className={`text-2xl font-mono font-bold tabular-nums break-all ${
+              className={`text-2xl sm:text-3xl font-mono font-bold tabular-nums break-all ${
                 evaluation.ok
                   ? 'text-sky-600 dark:text-sky-400'
                   : 'text-slate-400 dark:text-slate-500'
@@ -369,7 +370,7 @@ export function FormulaRunner({
               {evaluation.formatted}
             </span>
             {evaluation.ok && activeResultUnit && (
-              <span className="text-xs font-mono text-slate-500 dark:text-slate-400 ml-1.5">
+              <span className="text-sm font-mono text-slate-500 dark:text-slate-400 ml-1.5">
                 {activeResultUnit}
               </span>
             )}
@@ -377,7 +378,7 @@ export function FormulaRunner({
         </div>
 
         {!evaluation.ok && evaluation.error && (
-          <p className="text-xs text-amber-600 dark:text-amber-400">{evaluation.error}</p>
+          <p className="text-sm text-amber-600 dark:text-amber-400">{evaluation.error}</p>
         )}
 
         <div className="flex items-center gap-2.5">
@@ -385,16 +386,16 @@ export function FormulaRunner({
             type="button"
             disabled={!evaluation.ok}
             onClick={() => void handleSaveToHistory()}
-            className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+            className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-sm font-medium transition-colors cursor-pointer whitespace-nowrap"
           >
             {savedNotice ? (
               <>
-                <Check className="w-3.5 h-3.5" />
+                <Check className="w-4 h-4" />
                 <span>Tersimpan di Riwayat</span>
               </>
             ) : (
               <>
-                <BookmarkCheck className="w-3.5 h-3.5" />
+                <BookmarkCheck className="w-4 h-4" />
                 <span>Simpan ke Riwayat</span>
               </>
             )}
@@ -405,9 +406,9 @@ export function FormulaRunner({
             disabled={!evaluation.ok}
             onClick={() => void handleCopy()}
             title="Salin hasil"
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#07090E] hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 text-xs font-medium text-slate-700 dark:text-slate-300 transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#07090E] hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 text-sm font-medium text-slate-700 dark:text-slate-300 transition-colors cursor-pointer whitespace-nowrap"
           >
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
             <span>{copied ? 'Disalin' : 'Salin'}</span>
           </button>
         </div>
