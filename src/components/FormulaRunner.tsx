@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BookmarkCheck, Copy, Check, Pencil, RotateCcw } from 'lucide-react';
-import { useFirebase } from '../context/FirebaseContext';
 import {
-  evaluateExpression,
-  solveEquation,
-  validateExpression,
-} from '../lib/mathEngine';
+  BookmarkCheck,
+  Copy,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ListOrdered,
+  Pencil,
+  RotateCcw,
+} from 'lucide-react';
+import { useFirebase } from '../context/FirebaseContext';
+import { validateExpression } from '../lib/mathEngine';
+import { solveFormulaWithSteps, type SolveWithStepsResult } from '../lib/stepSolver';
+import { MathLatexDisplay } from './MathLiveField';
 import type { CustomFormula, HistoryInputEntry } from '../types/calculator';
 
 interface FormulaRunnerProps {
@@ -13,6 +20,17 @@ interface FormulaRunnerProps {
   initialInputs?: Record<string, string>;
   onEditFormula: (formula: CustomFormula) => void;
 }
+
+const SOLVER_METHOD_LABELS: Record<
+  NonNullable<SolveWithStepsResult['solverMethod']>,
+  string
+> = {
+  direct: 'Evaluasi bertahap',
+  linear: 'Persamaan linear',
+  quadratic: 'Persamaan kuadrat (Rumus ABC)',
+  inverse: 'Pembalikan aljabar',
+  numeric: 'Metode numerik',
+};
 
 export function FormulaRunner({
   formula,
@@ -24,6 +42,7 @@ export function FormulaRunner({
   const [targetVar, setTargetVar] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [showSteps, setShowSteps] = useState(false);
 
   const categoryName =
     categories.find((c) => c.id === formula.categoryId)?.name ?? 'Tanpa Kategori';
@@ -75,6 +94,10 @@ export function FormulaRunner({
     setSavedNotice(false);
   }, [formula.id, variableFields, initialInputs, parsedExpr.isEquation]);
 
+  useEffect(() => {
+    setShowSteps(false);
+  }, [formula.id]);
+
   const activeTargetVar = useMemo(() => {
     if (!parsedExpr.isEquation || variableFields.length === 0) return '';
     if (variableFields.some((v) => v.name === targetVar)) return targetVar;
@@ -91,7 +114,7 @@ export function FormulaRunner({
     return variableFields.filter((v) => v.name !== activeTargetVar);
   }, [parsedExpr.isEquation, activeTargetVar, variableFields]);
 
-  const evaluation = useMemo(() => {
+  const evaluation: SolveWithStepsResult = useMemo(() => {
     const scope: Record<string, number> = {};
     for (const field of inputFields) {
       const raw = (values[field.name] ?? '').trim();
@@ -100,6 +123,7 @@ export function FormulaRunner({
           ok: false,
           formatted: '—',
           error: `Masukkan nilai untuk ${field.label || field.name}.`,
+          steps: [],
         };
       }
       const num = Number(raw);
@@ -108,32 +132,29 @@ export function FormulaRunner({
           ok: false,
           formatted: '—',
           error: `Nilai "${field.name}" harus berupa angka valid.`,
+          steps: [],
         };
       }
       scope[field.name] = num;
     }
 
-    if (parsedExpr.isEquation && activeTargetVar) {
-      const seedRaw = targetField?.defaultValue?.trim() ?? '';
-      const parsedSeed = seedRaw !== '' ? Number(seedRaw) : undefined;
-      const preferredSeed =
-        typeof parsedSeed === 'number' && Number.isFinite(parsedSeed)
-          ? parsedSeed
-          : undefined;
-      return solveEquation(
-        formula.expression,
-        scope,
-        activeTargetVar,
-        angleUnit,
-        preferredSeed
-      );
-    }
+    const seedRaw = targetField?.defaultValue?.trim() ?? '';
+    const parsedSeed = seedRaw !== '' ? Number(seedRaw) : undefined;
+    const preferredSeed =
+      typeof parsedSeed === 'number' && Number.isFinite(parsedSeed)
+        ? parsedSeed
+        : undefined;
 
-    return evaluateExpression(formula.expression, scope, angleUnit);
+    return solveFormulaWithSteps(
+      formula.expression,
+      scope,
+      activeTargetVar,
+      angleUnit,
+      preferredSeed
+    );
   }, [
     inputFields,
     values,
-    parsedExpr.isEquation,
     activeTargetVar,
     targetField,
     formula.expression,
@@ -353,6 +374,21 @@ export function FormulaRunner({
                 ? `Hasil (${targetField.label !== targetField.name ? targetField.label : targetField.name})`
                 : 'Hasil Perhitungan'}
             </span>
+            {evaluation.ok &&
+              evaluation.allFormatted &&
+              evaluation.allFormatted.length > 1 && (
+                <p className="text-xs sm:text-sm font-mono text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+                  Semua akar real:{' '}
+                  {evaluation.allFormatted
+                    .map(
+                      (val, idx) =>
+                        `${activeTargetVar || 'x'}${idx + 1 === 1 ? '₁' : '₂'} = ${val}${
+                          activeResultUnit ? ` ${activeResultUnit}` : ''
+                        }`
+                    )
+                    .join(' · ')}
+                </p>
+              )}
           </div>
           <div className="text-right min-w-0 ml-auto">
             {parsedExpr.isEquation && activeTargetVar && (
@@ -412,7 +448,66 @@ export function FormulaRunner({
             <span>{copied ? 'Disalin' : 'Salin'}</span>
           </button>
         </div>
+
+        {evaluation.steps.length > 0 && (
+          <div className="pt-2 space-y-2.5">
+            <button
+              type="button"
+              aria-expanded={showSteps}
+              onClick={() => setShowSteps((prev) => !prev)}
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#07090E] hover:bg-slate-100 dark:hover:bg-slate-800/70 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2 min-w-0 text-sm font-medium text-slate-800 dark:text-slate-200">
+                <ListOrdered className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                <span className="truncate">
+                  {showSteps ? 'Sembunyikan Langkah Pengerjaan' : 'Lihat Langkah Pengerjaan'}
+                </span>
+                <span className="text-xs text-slate-500 dark:text-slate-400 font-normal whitespace-nowrap">
+                  · {evaluation.steps.length} tahap
+                  {evaluation.solverMethod
+                    ? ` · ${SOLVER_METHOD_LABELS[evaluation.solverMethod]}`
+                    : ''}
+                </span>
+              </span>
+              {showSteps ? (
+                <ChevronUp className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+              )}
+            </button>
+
+            {showSteps && (
+              <ol
+                aria-label="Langkah pengerjaan rumus"
+                className="border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-[#07090E] overflow-hidden"
+              >
+                {evaluation.steps.map((step, index) => (
+                  <li key={`${index}-${step.title}`} className="px-4 py-3 space-y-1.5">
+                    <div className="flex items-baseline gap-2 text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-400">
+                      <span className="font-mono text-sky-600 dark:text-sky-400 tabular-nums shrink-0">
+                        {index + 1}.
+                      </span>
+                      <span>{step.title}</span>
+                    </div>
+                    <div className="overflow-x-auto pl-5">
+                      <MathLatexDisplay
+                        latex={step.latex}
+                        ariaLabel={`${step.title}: ${step.expression}`}
+                      />
+                    </div>
+                    {step.note && (
+                      <p className="pl-5 text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+                        {step.note}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
 }
+

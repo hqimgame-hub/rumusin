@@ -110,3 +110,18 @@ math-field:focus-within {
   outline: none;
 }
 
+math-field[data-size="compact"] {
+  min-height: 38px;
+  padding: 6px 10px;
+  font-size: 0.95rem;
+  line-height: 1.35;
+}
+
+math-field[data-display="true"],
+math-field[read-only] {
+  min-height: auto;
+  padding: 2px 0;
+  font-size: 1.05rem;
+  line-height: 1.5;
+  cursor: default;
+}

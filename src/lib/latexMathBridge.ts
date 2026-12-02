@@ -425,6 +425,70 @@ function sanitizeIdent(raw: string): string {
   return cleaned;
 }
 
+function readLatexArg(c: Cursor): string | null {
+  skipSpaces(c);
+  if (c.pos >= c.src.length) return null;
+
+  if (c.src[c.pos] === '{') {
+    return readBracedGroup(c);
+  }
+
+  if (c.src[c.pos] === '\\') {
+    const cmdStart = c.pos;
+    const cmd = readCommandName(c);
+    if (!cmd) return null;
+
+    if (cmd === 'placeholder') {
+      readBracketGroup(c);
+      readBracedGroup(c);
+      return '';
+    }
+
+    if (cmd === 'left') {
+      skipSpaces(c);
+      if (c.src[c.pos] === '(') {
+        c.pos = cmdStart;
+        const inner = readParenthesizedRaw(c);
+        return inner !== null ? `\\left(${inner}\\right)` : '';
+      }
+      if (c.src[c.pos] === '|') {
+        c.pos = cmdStart;
+        const inner = readPipeGroupRaw(c);
+        return inner !== null ? `\\left|${inner}\\right|` : '';
+      }
+      return `\\${cmd}`;
+    }
+
+    if (cmd === 'frac' || cmd === 'dfrac' || cmd === 'tfrac') {
+      const a = readLatexArg(c) ?? '';
+      const b = readLatexArg(c) ?? '';
+      return `\\${cmd}{${a}}{${b}}`;
+    }
+
+    if (cmd === 'sqrt') {
+      const idx = readBracketGroup(c);
+      const rad = readLatexArg(c) ?? '';
+      return idx !== null ? `\\sqrt[${idx}]{${rad}}` : `\\sqrt{${rad}}`;
+    }
+
+    if (
+      cmd === 'mathit' ||
+      cmd === 'mathrm' ||
+      cmd === 'text' ||
+      cmd === 'textbf' ||
+      cmd === 'textit' ||
+      cmd === 'operatorname'
+    ) {
+      const grp = readBracedGroup(c);
+      return grp !== null ? `\\${cmd}{${grp}}` : `\\${cmd}`;
+    }
+
+    return `\\${cmd}`;
+  }
+
+  return c.src[c.pos++];
+}
+
 function readSubscriptRaw(c: Cursor): string | null {
   const saved = c.pos;
   skipSpaces(c);
@@ -439,7 +503,13 @@ function readSubscriptRaw(c: Cursor): string | null {
     return readBracedGroup(c);
   }
   if (c.src[c.pos] === '\\') {
-    return readCommandName(c);
+    const cmd = readCommandName(c);
+    if (cmd === 'placeholder') {
+      readBracketGroup(c);
+      readBracedGroup(c);
+      return '';
+    }
+    return cmd;
   }
   return c.src[c.pos++];
 }
@@ -458,8 +528,15 @@ function readPowerGroup(c: Cursor): string | null {
     return readBracedGroup(c);
   }
   if (c.src[c.pos] === '\\') {
+    const cmdStart = c.pos;
     const cmd = readCommandName(c);
+    if (cmd === 'placeholder') {
+      readBracketGroup(c);
+      readBracedGroup(c);
+      return '';
+    }
     if (cmd === 'left') {
+      c.pos = cmdStart;
       return readParenthesizedRaw(c);
     }
     return `\\${cmd}`;
@@ -649,7 +726,6 @@ function parseSideLatex(rawLatex: string): string {
       const prev = tokens.pop();
       if (prev) {
         if (prev.kind === 'close') {
-          // Walk back to matching '('
           let depth = 1;
           const collected: ParsedToken[] = [prev];
           while (tokens.length > 0 && depth > 0) {
@@ -724,10 +800,14 @@ function parseSideLatex(rawLatex: string): string {
       }
 
       if (cmd === 'frac' || cmd === 'dfrac' || cmd === 'tfrac') {
-        const numRaw = readBracedGroup(c) ?? '';
-        const denRaw = readBracedGroup(c) ?? '';
-        const numParsed = parseSideLatex(numRaw) || '0';
-        const denParsed = parseSideLatex(denRaw) || '1';
+        const numRaw = readLatexArg(c) ?? '';
+        const denRaw = readLatexArg(c) ?? '';
+        const numParsed = parseSideLatex(numRaw);
+        const denParsed = parseSideLatex(denRaw);
+        if (!numParsed || !denParsed) {
+          pushToken({ text: `(${numParsed || ''} / ${denParsed || ''})`, kind: 'atom' });
+          continue;
+        }
         const wrapNum = /[\s+\-*/]/.test(numParsed) ? `(${numParsed})` : numParsed;
         const wrapDen = /[\s+\-*/]/.test(denParsed) ? `(${denParsed})` : denParsed;
         pushToken({ text: `(${wrapNum} / ${wrapDen})`, kind: 'atom' });
@@ -736,7 +816,7 @@ function parseSideLatex(rawLatex: string): string {
 
       if (cmd === 'sqrt') {
         const rootIdx = readBracketGroup(c);
-        const radRaw = readBracedGroup(c) ?? '';
+        const radRaw = readLatexArg(c) ?? '';
         const radParsed = parseSideLatex(radRaw);
         if (rootIdx !== null && rootIdx.trim() !== '') {
           const idxParsed = parseSideLatex(rootIdx);
@@ -751,7 +831,7 @@ function parseSideLatex(rawLatex: string): string {
         continue;
       }
 
-      // Named identifier groups: \mathit{Ek}, \mathrm{massa}, \text{harga}, \operatorname{mod}
+      // Named identifier / function groups: \mathit{Ek}, \mathrm{abs}, \operatorname{mod}
       if (
         cmd === 'mathit' ||
         cmd === 'mathrm' ||
@@ -763,19 +843,21 @@ function parseSideLatex(rawLatex: string): string {
         const grp = (readBracedGroup(c) ?? '').trim();
         if (!grp) continue;
 
-        if (cmd === 'operatorname' && grp === 'mod') {
+        if ((cmd === 'operatorname' || cmd === 'mathrm') && grp === 'mod') {
           tokens.push({ text: 'mod', kind: 'op' });
           continue;
         }
 
-        if (cmd === 'operatorname' && LATEX_FN_MAP[grp]) {
+        if ((cmd === 'operatorname' || cmd === 'mathrm') && LATEX_FN_MAP[grp]) {
           const sub = readSubscriptRaw(c);
           const pow = readPowerGroup(c);
           const argRaw = readParenthesizedRaw(c) ?? readBracedGroup(c);
           const mappedFn = LATEX_FN_MAP[grp];
           if (argRaw !== null) {
             const inner = parseSideLatex(argRaw);
-            const call = sub ? `${mappedFn}(${inner}, ${parseSideLatex(sub)})` : `${mappedFn}(${inner})`;
+            const call = sub
+              ? `${mappedFn}(${inner}, ${parseSideLatex(sub)})`
+              : `${mappedFn}(${inner})`;
             if (pow) {
               const p = parseSideLatex(pow);
               pushToken({ text: `(${call})^(${p})`, kind: 'atom' });
@@ -802,7 +884,7 @@ function parseSideLatex(rawLatex: string): string {
         const sub = readSubscriptRaw(c);
         const pow = readPowerGroup(c);
 
-        // Read argument: (...) or {...} or single atom
+        // Read argument: (...) or {...} or single LaTeX/atom factor
         let argRaw = readParenthesizedRaw(c);
         if (argRaw === null) {
           const braced = readBracedGroup(c);
@@ -811,25 +893,23 @@ function parseSideLatex(rawLatex: string): string {
 
         let argExpr = argRaw !== null ? parseSideLatex(argRaw) : '';
         if (argRaw === null) {
-          // Consume next factor (e.g., \sin x)
           skipSpaces(c);
           if (c.pos < c.src.length) {
             if (c.src[c.pos] === '\\') {
-              const nextCmd = readCommandName(c);
-              argExpr = LATEX_GREEK_TO_IDENT[nextCmd] || nextCmd;
-            } else if (/[a-zA-Z0-9]/.test(c.src[c.pos])) {
+              const nextArgLatex = readLatexArg(c);
+              argExpr = nextArgLatex ? parseSideLatex(nextArgLatex) : '';
+            } else if (/[0-9.]/.test(c.src[c.pos])) {
               const start = c.pos;
               while (c.pos < c.src.length && /[0-9.]/.test(c.src[c.pos])) c.pos++;
-              if (c.pos === start) {
-                argExpr = c.src[c.pos++];
-              } else {
-                argExpr = c.src.slice(start, c.pos);
-              }
+              argExpr = c.src.slice(start, c.pos);
+            } else if (/[a-zA-Z]/.test(c.src[c.pos])) {
+              const letter = c.src[c.pos++];
+              const argSub = readSubscriptRaw(c);
+              argExpr = argSub ? sanitizeIdent(`${letter}_${argSub}`) : letter;
             }
           }
         }
 
-        // Special cases: \sin^{-1}(x) -> asin(x), \log_{2}(x) -> log2(x), \log_{b}(x) -> log(x, b)
         const powTrim = pow ? parseSideLatex(pow) : '';
         if (powTrim === '-1' && (mappedFn === 'sin' || mappedFn === 'cos' || mappedFn === 'tan')) {
           pushToken({ text: `a${mappedFn}(${argExpr})`, kind: 'atom' });
@@ -878,7 +958,7 @@ function parseSideLatex(rawLatex: string): string {
       continue;
     }
 
-    // Alphabetical characters (check known function/constant prefixes first, else single letter + optional subscript)
+    // Alphabetical characters
     if (/[a-zA-Z]/.test(ch)) {
       let matchedKeyword = '';
       for (const fn of KNOWN_MATHJS_FUNCTIONS) {
@@ -953,8 +1033,14 @@ function parseSideLatex(rawLatex: string): string {
       out += tok.text;
       continue;
     }
-    if (prev.kind === 'op' && prev.text === '-' && (i === 1 || tokens[i - 2]?.kind === 'op' || tokens[i - 2]?.kind === 'open' || tokens[i - 2]?.kind === 'comma')) {
-      // Unary minus attached to next token
+    if (
+      prev.kind === 'op' &&
+      prev.text === '-' &&
+      (i === 1 ||
+        tokens[i - 2]?.kind === 'op' ||
+        tokens[i - 2]?.kind === 'open' ||
+        tokens[i - 2]?.kind === 'comma')
+    ) {
       out += tok.text;
       continue;
     }
@@ -968,9 +1054,7 @@ function parseSideLatex(rawLatex: string): string {
  * Converts a MathLive LaTeX expression or equation (`LHS = RHS`) into clean mathjs syntax.
  */
 export function latexToExpression(rawLatex: string): string {
-  const cleaned = rawLatex
-    .replace(/\\placeholder(?:\[[^\]]*\])?\{[^}]*\}/g, '')
-    .trim();
+  const cleaned = rawLatex.trim();
   if (!cleaned) return '';
 
   // Split top-level '='
@@ -997,4 +1081,325 @@ export function latexToExpression(rawLatex: string): string {
   }
 
   return parseSideLatex(cleaned);
+}
+
+// ============================================================================
+// Unit LaTeX <-> Clean Unicode converters (for MathLive unit inputs)
+// ============================================================================
+
+const SUPERSCRIPT_CHAR_MAP: Record<string, string> = {
+  '0': '⁰',
+  '1': '¹',
+  '2': '²',
+  '3': '³',
+  '4': '⁴',
+  '5': '⁵',
+  '6': '⁶',
+  '7': '⁷',
+  '8': '⁸',
+  '9': '⁹',
+  '+': '⁺',
+  '-': '⁻',
+  '−': '⁻',
+  '=': '⁼',
+  '(': '⁽',
+  ')': '⁾',
+  n: 'ⁿ',
+  i: 'ⁱ',
+};
+
+const SUBSCRIPT_CHAR_MAP: Record<string, string> = {
+  '0': '₀',
+  '1': '₁',
+  '2': '₂',
+  '3': '₃',
+  '4': '₄',
+  '5': '₅',
+  '6': '₆',
+  '7': '₇',
+  '8': '₈',
+  '9': '₉',
+  '+': '₊',
+  '-': '₋',
+  '−': '₋',
+  '=': '₌',
+  '(': '₍',
+  ')': '₎',
+};
+
+const SUPERSCRIPT_REVERSE_MAP: Record<string, string> = Object.fromEntries(
+  Object.entries(SUPERSCRIPT_CHAR_MAP).map(([plain, sup]) => [sup, plain === '−' ? '-' : plain])
+);
+
+const SUBSCRIPT_REVERSE_MAP: Record<string, string> = Object.fromEntries(
+  Object.entries(SUBSCRIPT_CHAR_MAP).map(([plain, sub]) => [sub, plain === '−' ? '-' : plain])
+);
+
+const UNIT_LATEX_SYMBOL_MAP: Record<string, string> = {
+  Omega: 'Ω',
+  omega: 'ω',
+  mu: 'μ',
+  alpha: 'α',
+  beta: 'β',
+  gamma: 'γ',
+  delta: 'δ',
+  Delta: 'Δ',
+  theta: 'θ',
+  Theta: 'Θ',
+  lambda: 'λ',
+  Lambda: 'Λ',
+  pi: 'π',
+  rho: 'ρ',
+  sigma: 'σ',
+  Sigma: 'Σ',
+  tau: 'τ',
+  phi: 'φ',
+  Phi: 'Φ',
+  degree: '°',
+  circ: '°',
+  cdot: '·',
+  times: '×',
+  div: '/',
+  pm: '±',
+  percent: '%',
+  exponentialE: 'e',
+};
+
+const UNIT_UNICODE_TO_LATEX_MAP: Record<string, string> = {
+  'Ω': '\\Omega',
+  'ω': '\\omega',
+  'μ': '\\mu',
+  'α': '\\alpha',
+  'β': '\\beta',
+  'γ': '\\gamma',
+  'δ': '\\delta',
+  'Δ': '\\Delta',
+  'θ': '\\theta',
+  'Θ': '\\Theta',
+  'λ': '\\lambda',
+  'Λ': '\\Lambda',
+  'π': '\\pi',
+  'ρ': '\\rho',
+  'σ': '\\sigma',
+  'Σ': '\\Sigma',
+  'τ': '\\tau',
+  'φ': '\\phi',
+  'Φ': '\\Phi',
+  '°': '^{\\circ}',
+  '·': '\\cdot ',
+  '×': '\\times ',
+  '±': '\\pm ',
+};
+
+function toUnicodeSuperscript(raw: string): string {
+  const trimmed = raw.replace(/\s+/g, '');
+  if (!trimmed) return '';
+  if (trimmed === '°' || trimmed === '\\circ') return '°';
+  let result = '';
+  for (const ch of trimmed) {
+    const mapped = SUPERSCRIPT_CHAR_MAP[ch];
+    if (!mapped) {
+      return `^(${trimmed})`;
+    }
+    result += mapped;
+  }
+  return result;
+}
+
+function toUnicodeSubscript(raw: string): string {
+  const trimmed = raw.replace(/\s+/g, '');
+  if (!trimmed) return '';
+  let result = '';
+  for (const ch of trimmed) {
+    const mapped = SUBSCRIPT_CHAR_MAP[ch];
+    if (!mapped) {
+      return `_${trimmed}`;
+    }
+    result += mapped;
+  }
+  return result;
+}
+
+function parseUnitLatex(rawLatex: string): string {
+  const c: Cursor = { src: rawLatex, pos: 0 };
+  let out = '';
+
+  while (c.pos < c.src.length) {
+    const ch = c.src[c.pos];
+
+    if (/\s/.test(ch)) {
+      c.pos++;
+      continue;
+    }
+    if (
+      c.src.startsWith('\\,', c.pos) ||
+      c.src.startsWith('\\:', c.pos) ||
+      c.src.startsWith('\\;', c.pos) ||
+      c.src.startsWith('\\!', c.pos)
+    ) {
+      c.pos += 2;
+      continue;
+    }
+    if (c.src.startsWith('\\ ', c.pos)) {
+      c.pos += 2;
+      out += ' ';
+      continue;
+    }
+    if (c.src.startsWith('\\placeholder', c.pos)) {
+      c.pos += 12;
+      readBracketGroup(c);
+      readBracedGroup(c);
+      continue;
+    }
+    if (c.src.startsWith('\\left(', c.pos)) {
+      c.pos += 6;
+      out += '(';
+      continue;
+    }
+    if (c.src.startsWith('\\right)', c.pos)) {
+      c.pos += 7;
+      out += ')';
+      continue;
+    }
+    if (c.src.startsWith('\\left', c.pos)) {
+      c.pos += 5;
+      continue;
+    }
+    if (c.src.startsWith('\\right', c.pos)) {
+      c.pos += 6;
+      continue;
+    }
+
+    if (ch === '^') {
+      const expRaw = readPowerGroup(c) ?? '';
+      const expText = parseUnitLatex(expRaw);
+      out += toUnicodeSuperscript(expText);
+      continue;
+    }
+
+    if (ch === '_') {
+      const subRaw = readSubscriptRaw(c) ?? '';
+      const subText = parseUnitLatex(subRaw);
+      out += toUnicodeSubscript(subText);
+      continue;
+    }
+
+    if (ch === '{') {
+      const grp = readBracedGroup(c) ?? '';
+      out += parseUnitLatex(grp);
+      continue;
+    }
+
+    if (ch === '\\') {
+      const cmd = readCommandName(c);
+      if (!cmd) continue;
+
+      if (cmd === 'frac' || cmd === 'dfrac' || cmd === 'tfrac') {
+        const numRaw = readLatexArg(c) ?? '';
+        const denRaw = readLatexArg(c) ?? '';
+        const numText = parseUnitLatex(numRaw);
+        const denText = parseUnitLatex(denRaw);
+        const wrapNum = /[+\-·×\s]/.test(numText) ? `(${numText})` : numText;
+        const wrapDen = /[+\-·×/\s]/.test(denText) ? `(${denText})` : denText;
+        out += denText ? `${wrapNum}/${wrapDen}` : `${wrapNum}/`;
+        continue;
+      }
+
+      if (
+        cmd === 'mathrm' ||
+        cmd === 'mathit' ||
+        cmd === 'text' ||
+        cmd === 'textbf' ||
+        cmd === 'textit' ||
+        cmd === 'operatorname'
+      ) {
+        const grp = readBracedGroup(c) ?? '';
+        out += parseUnitLatex(grp);
+        continue;
+      }
+
+      if (cmd === 'sqrt') {
+        const idx = readBracketGroup(c);
+        const rad = parseUnitLatex(readLatexArg(c) ?? '');
+        out += idx ? `${toUnicodeSuperscript(parseUnitLatex(idx))}√${rad}` : `√${rad}`;
+        continue;
+      }
+
+      if (UNIT_LATEX_SYMBOL_MAP[cmd]) {
+        out += UNIT_LATEX_SYMBOL_MAP[cmd];
+        continue;
+      }
+
+      if (/^[a-zA-Z]+$/.test(cmd)) {
+        out += cmd;
+      }
+      continue;
+    }
+
+    if (ch === '*') {
+      c.pos++;
+      out += '·';
+      continue;
+    }
+
+    out += ch;
+    c.pos++;
+  }
+
+  return out;
+}
+
+/**
+ * Converts LaTeX typed in a MathLive unit field into compact Unicode unit text (e.g. `m/s²`, `cm³`, `Ω`).
+ */
+export function latexToUnit(rawLatex: string): string {
+  return parseUnitLatex(rawLatex.trim()).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Converts stored Unicode unit text back to MathLive-editable LaTeX.
+ */
+export function unitToLatex(rawUnit: string): string {
+  const s = rawUnit.trim();
+  if (!s) return '';
+
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+
+    if (SUPERSCRIPT_REVERSE_MAP[ch]) {
+      let sup = '';
+      while (i < s.length && SUPERSCRIPT_REVERSE_MAP[s[i]]) {
+        sup += SUPERSCRIPT_REVERSE_MAP[s[i]];
+        i++;
+      }
+      out += `^{${sup}}`;
+      continue;
+    }
+
+    if (SUBSCRIPT_REVERSE_MAP[ch]) {
+      let sub = '';
+      while (i < s.length && SUBSCRIPT_REVERSE_MAP[s[i]]) {
+        sub += SUBSCRIPT_REVERSE_MAP[s[i]];
+        i++;
+      }
+      out += `_{${sub}}`;
+      continue;
+    }
+
+    if (UNIT_UNICODE_TO_LATEX_MAP[ch]) {
+      const cmd = UNIT_UNICODE_TO_LATEX_MAP[ch];
+      const nextCh = s[i + 1] ?? '';
+      const needsSpace = !cmd.endsWith(' ') && !cmd.endsWith('}') && /[a-zA-Z]/.test(nextCh);
+      out += needsSpace ? `${cmd} ` : cmd;
+      i++;
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+
+  return out;
 }

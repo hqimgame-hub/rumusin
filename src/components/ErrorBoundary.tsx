@@ -35,6 +35,12 @@ export class ErrorBoundary extends React.Component<
       } else if (friendlyMessage.includes('Quota exceeded')) {
         friendlyMessage =
           'Kuota harian basis data tercapai. Kuota akan direset keesokan harinya.';
+      } else if (
+        friendlyMessage.includes('the client is offline') ||
+        friendlyMessage.includes('unavailable')
+      ) {
+        friendlyMessage =
+          'Koneksi ke server cloud terputus sementara. Periksa koneksi internet Anda lalu muat ulang.';
       }
 
       return (

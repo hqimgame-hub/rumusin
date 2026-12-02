@@ -40,7 +40,10 @@ interface MathLiveFieldProps {
   value: string;
   placeholder?: string;
   ariaLabel?: string;
+  size?: 'default' | 'compact';
+  hideKeyboardOnUnmount?: boolean;
   onChange: (nextLatex: string) => void;
+  onFocusField?: (handle: MathLiveFieldHandle) => void;
   onKeyboardVisibilityChange?: (visible: boolean) => void;
 }
 
@@ -51,7 +54,10 @@ export const MathLiveField = forwardRef<MathLiveFieldHandle, MathLiveFieldProps>
       value,
       placeholder,
       ariaLabel = 'Editor rumus matematika visual',
+      size = 'default',
+      hideKeyboardOnUnmount = false,
       onChange,
+      onFocusField,
       onKeyboardVisibilityChange,
     },
     ref
@@ -59,6 +65,7 @@ export const MathLiveField = forwardRef<MathLiveFieldHandle, MathLiveFieldProps>
     const mfRef = useRef<MathfieldElement | null>(null);
     const lastSyncedLatexRef = useRef<string>(value);
     const onChangeRef = useRef(onChange);
+    const onFocusFieldRef = useRef(onFocusField);
     const onKeyboardVisibilityChangeRef = useRef(onKeyboardVisibilityChange);
     const [isFocused, setIsFocused] = useState(false);
 
@@ -67,8 +74,82 @@ export const MathLiveField = forwardRef<MathLiveFieldHandle, MathLiveFieldProps>
     }, [onChange]);
 
     useEffect(() => {
+      onFocusFieldRef.current = onFocusField;
+    }, [onFocusField]);
+
+    useEffect(() => {
       onKeyboardVisibilityChangeRef.current = onKeyboardVisibilityChange;
     }, [onKeyboardVisibilityChange]);
+
+    const buildHandle = (): MathLiveFieldHandle => ({
+      insertLatex: (latexSnippet: string) => {
+        const mf = mfRef.current;
+        if (!mf) return;
+        mf.focus();
+        mf.insert(latexSnippet, {
+          focus: true,
+          feedback: false,
+          selectionMode: 'placeholder',
+        });
+        const nextLatex = mf.getValue('latex');
+        lastSyncedLatexRef.current = nextLatex;
+        onChangeRef.current(nextLatex);
+      },
+      backspace: () => {
+        const mf = mfRef.current;
+        if (!mf) return;
+        mf.focus();
+        mf.executeCommand('deleteBackward');
+        const nextLatex = mf.getValue('latex');
+        lastSyncedLatexRef.current = nextLatex;
+        onChangeRef.current(nextLatex);
+      },
+      clear: () => {
+        const mf = mfRef.current;
+        if (!mf) return;
+        mf.setValue('', { silenceNotifications: true });
+        lastSyncedLatexRef.current = '';
+        onChangeRef.current('');
+        mf.focus();
+      },
+      toggleKeyboard: () => {
+        const mf = mfRef.current;
+        if (mf) {
+          mf.mathVirtualKeyboardPolicy = 'sandboxed';
+        }
+        const vkbd = window.mathVirtualKeyboard;
+        if (!vkbd) return;
+        if (vkbd.visible) {
+          vkbd.hide();
+        } else {
+          mf?.focus();
+          vkbd.show({ animate: true });
+        }
+        onKeyboardVisibilityChangeRef.current?.(Boolean(vkbd.visible));
+      },
+      showKeyboard: () => {
+        const mf = mfRef.current;
+        if (mf) {
+          mf.mathVirtualKeyboardPolicy = 'sandboxed';
+        }
+        const vkbd = window.mathVirtualKeyboard;
+        if (!vkbd) return;
+        mf?.focus();
+        vkbd.show({ animate: true });
+        onKeyboardVisibilityChangeRef.current?.(Boolean(vkbd.visible));
+      },
+      hideKeyboard: () => {
+        const vkbd = window.mathVirtualKeyboard;
+        if (!vkbd) return;
+        vkbd.hide();
+        onKeyboardVisibilityChangeRef.current?.(false);
+      },
+      focus: () => {
+        mfRef.current?.focus();
+      },
+    });
+
+    const handleInstanceRef = useRef<MathLiveFieldHandle>(buildHandle());
 
     useEffect(() => {
       const mf = mfRef.current;
@@ -83,6 +164,7 @@ export const MathLiveField = forwardRef<MathLiveFieldHandle, MathLiveFieldProps>
       mf.defaultMode = 'math';
       mf.removeExtraneousParentheses = false;
       mf.setAttribute('aria-label', ariaLabel);
+      mf.setAttribute('data-size', size);
 
       const vkbd = window.mathVirtualKeyboard;
       try {
@@ -106,6 +188,7 @@ export const MathLiveField = forwardRef<MathLiveFieldHandle, MathLiveFieldProps>
 
       const handleFocus = () => {
         setIsFocused(true);
+        onFocusFieldRef.current?.(handleInstanceRef.current);
         if (window.matchMedia?.('(pointer: coarse)').matches) {
           window.mathVirtualKeyboard?.show({ animate: true });
         }
@@ -128,14 +211,16 @@ export const MathLiveField = forwardRef<MathLiveFieldHandle, MathLiveFieldProps>
         mf.removeEventListener('focus', handleFocus);
         mf.removeEventListener('blur', handleBlur);
         vkbd?.removeEventListener('virtual-keyboard-toggle', handleVkbdToggle);
-        try {
-          window.mathVirtualKeyboard?.hide();
-          onKeyboardVisibilityChangeRef.current?.(false);
-        } catch {
-          // Ignore cleanup errors
+        if (hideKeyboardOnUnmount) {
+          try {
+            window.mathVirtualKeyboard?.hide();
+            onKeyboardVisibilityChangeRef.current?.(false);
+          } catch {
+            // Ignore cleanup errors
+          }
         }
       };
-    }, [ariaLabel]);
+    }, [ariaLabel, size, hideKeyboardOnUnmount]);
 
     useEffect(() => {
       const mf = mfRef.current;
@@ -146,83 +231,17 @@ export const MathLiveField = forwardRef<MathLiveFieldHandle, MathLiveFieldProps>
       }
     }, [value]);
 
-    useImperativeHandle(
-      ref,
-      () => ({
-        insertLatex: (latexSnippet: string) => {
-          const mf = mfRef.current;
-          if (!mf) return;
-          mf.focus();
-          mf.insert(latexSnippet, {
-            focus: true,
-            feedback: false,
-            selectionMode: 'placeholder',
-          });
-          const nextLatex = mf.getValue('latex');
-          lastSyncedLatexRef.current = nextLatex;
-          onChangeRef.current(nextLatex);
-        },
-        backspace: () => {
-          const mf = mfRef.current;
-          if (!mf) return;
-          mf.focus();
-          mf.executeCommand('deleteBackward');
-          const nextLatex = mf.getValue('latex');
-          lastSyncedLatexRef.current = nextLatex;
-          onChangeRef.current(nextLatex);
-        },
-        clear: () => {
-          const mf = mfRef.current;
-          if (!mf) return;
-          mf.setValue('', { silenceNotifications: true });
-          lastSyncedLatexRef.current = '';
-          onChangeRef.current('');
-          mf.focus();
-        },
-        toggleKeyboard: () => {
-          const mf = mfRef.current;
-          if (mf) {
-            mf.mathVirtualKeyboardPolicy = 'sandboxed';
-          }
-          const vkbd = window.mathVirtualKeyboard;
-          if (!vkbd) return;
-          if (vkbd.visible) {
-            vkbd.hide();
-          } else {
-            mf?.focus();
-            vkbd.show({ animate: true });
-          }
-          onKeyboardVisibilityChangeRef.current?.(Boolean(vkbd.visible));
-        },
-        showKeyboard: () => {
-          const mf = mfRef.current;
-          if (mf) {
-            mf.mathVirtualKeyboardPolicy = 'sandboxed';
-          }
-          const vkbd = window.mathVirtualKeyboard;
-          if (!vkbd) return;
-          mf?.focus();
-          vkbd.show({ animate: true });
-          onKeyboardVisibilityChangeRef.current?.(Boolean(vkbd.visible));
-        },
-        hideKeyboard: () => {
-          const vkbd = window.mathVirtualKeyboard;
-          if (!vkbd) return;
-          vkbd.hide();
-          onKeyboardVisibilityChangeRef.current?.(false);
-        },
-        focus: () => {
-          mfRef.current?.focus();
-        },
-      }),
-      []
-    );
+    useImperativeHandle(ref, () => handleInstanceRef.current, []);
 
     const isEmpty = value.trim() === '';
 
     return (
       <div
-        className={`relative rounded-lg border bg-white dark:bg-[#0F141F] transition-colors ${
+        className={`relative rounded-lg border transition-colors ${
+          size === 'compact'
+            ? 'bg-white dark:bg-[#07090E]'
+            : 'bg-white dark:bg-[#0F141F]'
+        } ${
           isFocused
             ? 'border-sky-500 ring-2 ring-sky-500/40'
             : 'border-slate-200 dark:border-slate-800'
@@ -231,7 +250,11 @@ export const MathLiveField = forwardRef<MathLiveFieldHandle, MathLiveFieldProps>
         {isEmpty && placeholder && !isFocused && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-3.5 right-3.5 flex items-center text-sm text-slate-400 dark:text-slate-500 truncate"
+            className={`pointer-events-none absolute inset-y-0 flex items-center text-slate-400 dark:text-slate-500 truncate ${
+              size === 'compact'
+                ? 'left-3 right-3 text-xs sm:text-sm'
+                : 'left-3.5 right-3.5 text-sm'
+            }`}
           >
             {placeholder}
           </div>
@@ -241,3 +264,28 @@ export const MathLiveField = forwardRef<MathLiveFieldHandle, MathLiveFieldProps>
     );
   }
 );
+
+interface MathLatexDisplayProps {
+  latex: string;
+  ariaLabel?: string;
+}
+
+export function MathLatexDisplay({ latex, ariaLabel }: MathLatexDisplayProps) {
+  const mfRef = useRef<MathfieldElement | null>(null);
+
+  useEffect(() => {
+    const mf = mfRef.current;
+    if (!mf) return;
+    mf.readOnly = true;
+    mf.mathVirtualKeyboardPolicy = 'manual';
+    mf.setAttribute('data-display', 'true');
+    if (ariaLabel) {
+      mf.setAttribute('aria-label', ariaLabel);
+    }
+    if (mf.getValue('latex') !== latex) {
+      mf.setValue(latex, { silenceNotifications: true });
+    }
+  }, [latex, ariaLabel]);
+
+  return <math-field ref={mfRef} read-only />;
+}

@@ -21,6 +21,8 @@ import {
 import {
   expressionToLatex,
   latexToExpression,
+  latexToUnit,
+  unitToLatex,
   variableToLatex,
 } from '../lib/latexMathBridge';
 import {
@@ -149,17 +151,23 @@ export function FormulaEditorModal({
   const [formError, setFormError] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<'visual' | 'text'>('visual');
   const [latexValue, setLatexValue] = useState('');
+  const [resultUnitLatex, setResultUnitLatex] = useState('');
+  const [varUnitLatexMap, setVarUnitLatexMap] = useState<Record<string, string>>({});
   const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   const exprInputRef = useRef<HTMLTextAreaElement | null>(null);
   const mathFieldRef = useRef<MathLiveFieldHandle | null>(null);
+  const resultUnitFieldRef = useRef<MathLiveFieldHandle | null>(null);
+  const activeMathFieldRef = useRef<MathLiveFieldHandle | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
-      mathFieldRef.current?.hideKeyboard();
+      window.mathVirtualKeyboard?.hide();
+      activeMathFieldRef.current = null;
       setKeyboardOpen(false);
       return;
     }
+    activeMathFieldRef.current = null;
     setFormError(null);
     setCustomVarError(null);
     setCustomVarName('');
@@ -176,15 +184,19 @@ export function FormulaEditorModal({
       setLatexValue(expressionToLatex(editingFormula.expression));
       setDescription(editingFormula.description);
       setResultUnit(editingFormula.resultUnit);
+      setResultUnitLatex(unitToLatex(editingFormula.resultUnit));
       setIsPinned(editingFormula.isPinned);
 
       const map: Record<string, FormulaVariable> = {};
+      const unitTexMap: Record<string, string> = {};
       const names: string[] = [];
       for (const v of editingFormula.variables || []) {
         map[v.name] = { ...v };
+        unitTexMap[v.name] = unitToLatex(v.unit || '');
         names.push(v.name);
       }
       setVarConfigs(map);
+      setVarUnitLatexMap(unitTexMap);
       setRegisteredVars(names);
     } else {
       setName('');
@@ -193,8 +205,10 @@ export function FormulaEditorModal({
       setLatexValue(expressionToLatex(initialExpression));
       setDescription('');
       setResultUnit('');
+      setResultUnitLatex('');
       setIsPinned(false);
       setVarConfigs({});
+      setVarUnitLatexMap({});
       setRegisteredVars([]);
     }
   }, [isOpen, editingFormula, initialExpression, defaultCategoryId, categories]);
@@ -261,10 +275,20 @@ export function FormulaEditorModal({
     setExpression(latexToExpression(nextLatex));
   };
 
+  const handleToggleExpressionKeyboard = () => {
+    if (keyboardOpen) {
+      window.mathVirtualKeyboard?.hide();
+      setKeyboardOpen(false);
+      return;
+    }
+    activeMathFieldRef.current = mathFieldRef.current;
+    mathFieldRef.current?.showKeyboard();
+  };
+
   const handleSwitchEditorMode = (nextMode: 'visual' | 'text') => {
     if (nextMode === editorMode) return;
     if (nextMode === 'text') {
-      mathFieldRef.current?.hideKeyboard();
+      window.mathVirtualKeyboard?.hide();
       setKeyboardOpen(false);
       setEditorMode('text');
       requestAnimationFrame(() => exprInputRef.current?.focus());
@@ -481,7 +505,8 @@ export function FormulaEditorModal({
   };
 
   const handleCloseModal = () => {
-    mathFieldRef.current?.hideKeyboard();
+    window.mathVirtualKeyboard?.hide();
+    activeMathFieldRef.current = null;
     setKeyboardOpen(false);
     onClose();
   };
@@ -654,6 +679,9 @@ export function FormulaEditorModal({
                       <button
                         key={`used-${v}`}
                         type="button"
+                        onMouseDown={(e) => {
+                          if (editorMode === 'visual') e.preventDefault();
+                        }}
                         onClick={() => handleInsertVariable(v)}
                         title={`Sisipkan kembali variabel ${v}`}
                         className="px-3 py-1.5 rounded-md border border-sky-500/40 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 font-mono text-sm font-semibold text-sky-700 dark:text-sky-300 transition-colors cursor-pointer"
@@ -671,6 +699,9 @@ export function FormulaEditorModal({
                   <button
                     key={`preset-${preset}`}
                     type="button"
+                    onMouseDown={(e) => {
+                      if (editorMode === 'visual') e.preventDefault();
+                    }}
                     onClick={() => handleInsertVariable(preset)}
                     title={`Sisipkan variabel ${preset}`}
                     className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-sm text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
@@ -727,7 +758,7 @@ export function FormulaEditorModal({
                     <button
                       type="button"
                       onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => mathFieldRef.current?.toggleKeyboard()}
+                      onClick={handleToggleExpressionKeyboard}
                       title="Buka atau tutup keyboard matematika visual MathLive"
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                         keyboardOpen
@@ -771,6 +802,9 @@ export function FormulaEditorModal({
                     value={latexValue}
                     placeholder="Contoh: F = m · a  atau  Ek = ½ · m · v²"
                     onChange={handleMathLiveChange}
+                    onFocusField={(handle) => {
+                      activeMathFieldRef.current = handle;
+                    }}
                     onKeyboardVisibilityChange={setKeyboardOpen}
                   />
                   {expression.trim() !== '' && (
@@ -843,6 +877,9 @@ export function FormulaEditorModal({
                     key={op.label}
                     type="button"
                     title={op.hint}
+                    onMouseDown={(e) => {
+                      if (editorMode === 'visual') e.preventDefault();
+                    }}
                     onClick={() => handleInsertOpButton(op)}
                     className="min-h-[42px] px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-base font-semibold text-sky-700 dark:text-sky-400 transition-colors cursor-pointer flex items-center justify-center"
                   >
@@ -858,6 +895,9 @@ export function FormulaEditorModal({
                     key={fn.label}
                     type="button"
                     title={fn.hint}
+                    onMouseDown={(e) => {
+                      if (editorMode === 'visual') e.preventDefault();
+                    }}
                     onClick={() => handleInsertOpButton(fn)}
                     className="px-3 py-2 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-xs sm:text-sm text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
                   >
@@ -929,13 +969,20 @@ export function FormulaEditorModal({
                       />
                     </div>
                     <div className="col-span-1 sm:col-span-3 sm:order-3">
-                      <input
-                        type="text"
-                        maxLength={24}
-                        placeholder="Satuan (kg)"
-                        value={v.unit}
-                        onChange={(e) => handleVariableChange(v.name, 'unit', e.target.value)}
-                        className="w-full px-3 py-2 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                      <MathLiveField
+                        size="compact"
+                        ariaLabel={`Satuan variabel ${v.name}`}
+                        placeholder="Satuan (m/s²)"
+                        value={varUnitLatexMap[v.name] ?? unitToLatex(v.unit)}
+                        onChange={(nextLatex) => {
+                          setVarUnitLatexMap((prev) => ({ ...prev, [v.name]: nextLatex }));
+                          const converted = latexToUnit(nextLatex).slice(0, 24);
+                          handleVariableChange(v.name, 'unit', converted);
+                        }}
+                        onFocusField={(handle) => {
+                          activeMathFieldRef.current = handle;
+                        }}
+                        onKeyboardVisibilityChange={setKeyboardOpen}
                       />
                     </div>
                   </div>
@@ -984,19 +1031,47 @@ export function FormulaEditorModal({
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="block space-y-1.5">
-              <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                Satuan Hasil (Opsional)
-              </span>
-              <input
-                type="text"
-                maxLength={BLUEPRINT_LIMITS.RESULT_UNIT_MAX}
-                placeholder="Contoh: Joule, IDR, m/s"
-                value={resultUnit}
-                onChange={(e) => setResultUnit(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#07090E] text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+            <div className="block space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                  Satuan Hasil (Opsional)
+                </span>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    activeMathFieldRef.current = resultUnitFieldRef.current;
+                    resultUnitFieldRef.current?.toggleKeyboard();
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
+                >
+                  <Keyboard className="w-3.5 h-3.5" />
+                  <span>Keyboard Satuan</span>
+                </button>
+              </div>
+              <MathLiveField
+                ref={resultUnitFieldRef}
+                size="compact"
+                ariaLabel="Satuan hasil rumus"
+                placeholder="Contoh: m/s², cm³, kg·m²/s²"
+                value={resultUnitLatex}
+                onChange={(nextLatex) => {
+                  setResultUnitLatex(nextLatex);
+                  setResultUnit(
+                    latexToUnit(nextLatex).slice(0, BLUEPRINT_LIMITS.RESULT_UNIT_MAX)
+                  );
+                }}
+                onFocusField={(handle) => {
+                  activeMathFieldRef.current = handle;
+                }}
+                onKeyboardVisibilityChange={setKeyboardOpen}
               />
-            </label>
+              {resultUnit && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Tersimpan sebagai: <span className="font-mono font-medium text-slate-700 dark:text-slate-300">{resultUnit}</span>
+                </p>
+              )}
+            </div>
 
             <label className="block space-y-1.5">
               <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
