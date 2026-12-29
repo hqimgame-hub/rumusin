@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FlaskConical, Pin, Plus, Search } from 'lucide-react';
 import { useFirebase } from '../context/FirebaseContext';
+import { formatExpressionDisplay } from '../lib/latexMathBridge';
 import type { CustomFormula } from '../types/calculator';
 import { FormulaRunner } from './FormulaRunner';
 
@@ -40,6 +41,7 @@ export function CustomFormulaWorkspace({
         return (
           f.name.toLowerCase().includes(q) ||
           f.expression.toLowerCase().includes(q) ||
+          formatExpressionDisplay(f.expression).toLowerCase().includes(q) ||
           f.description.toLowerCase().includes(q)
         );
       })
@@ -170,7 +172,9 @@ export function CustomFormulaWorkspace({
                   <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 truncate">
                     <span>{catName}</span>
                     <span aria-hidden="true">·</span>
-                    <span className="font-mono truncate">{f.expression}</span>
+                    <span className="font-mono truncate">
+                      {formatExpressionDisplay(f.expression)}
+                    </span>
                   </div>
                 </button>
               );

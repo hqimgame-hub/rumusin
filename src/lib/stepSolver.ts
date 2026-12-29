@@ -1,6 +1,11 @@
 import { create, all, type MathNode, type OperatorNode } from 'mathjs';
 import type { AngleUnit } from '../types/calculator';
-import { expressionToLatex, variableToLatex } from './latexMathBridge';
+import {
+  expressionToLatex,
+  formatExpressionDisplay,
+  formatVariableDisplay,
+  variableToLatex,
+} from './latexMathBridge';
 import {
   evaluateExpression,
   extractVariablesFromNode,
@@ -575,14 +580,14 @@ function trySolvePoly2(
   const steps: SolutionStep[] = [
     {
       title: 'Persamaan awal',
-      expression: rawEquation,
+      expression: formatExpressionDisplay(rawEquation),
       latex: expressionToLatex(rawEquation),
     },
   ];
   if (Object.keys(scope).length > 0 && subEqExpr !== rawEquation) {
     steps.push({
       title: 'Substitusi nilai variabel yang diketahui',
-      expression: subEqExpr,
+      expression: formatExpressionDisplay(subEqExpr),
       latex: `${safeExprToLatex(nodeToCleanExpr(subLhs))} = ${safeExprToLatex(nodeToCleanExpr(subRhs))}`,
     });
   }
@@ -595,7 +600,7 @@ function trySolvePoly2(
 
     const lhsLinear = formatPolyTerms(0, bVal, 0, targetVar);
     steps.push({
-      title: `Sederhanakan ke bentuk linear (${targetVar} di ruas kiri)`,
+      title: `Sederhanakan ke bentuk linear (${formatVariableDisplay(targetVar)} di ruas kiri)`,
       expression: `${lhsLinear.expr} = ${formatNumericResult(rhsConst)}`,
       latex: `${lhsLinear.latex} = ${formatNumTex(rhsConst)}`,
     });
@@ -603,14 +608,14 @@ function trySolvePoly2(
     if (Math.abs(bVal - 1) > 1e-12) {
       steps.push({
         title: `Bagi kedua ruas dengan ${formatNumericResult(bVal)}`,
-        expression: `${targetVar} = ${formatNumericResult(rhsConst)} / ${wrapNegativeExpr(bVal)}`,
+        expression: `${formatVariableDisplay(targetVar)} = ${formatNumericResult(rhsConst)} / ${wrapNegativeExpr(bVal)}`,
         latex: `${varTex} = \\frac{${formatNumTex(rhsConst)}}{${formatNumTex(bVal)}}`,
       });
     }
 
     steps.push({
-      title: `Nilai ${targetVar}`,
-      expression: `${targetVar} = ${formatNumericResult(root)}`,
+      title: `Nilai ${formatVariableDisplay(targetVar)}`,
+      expression: `${formatVariableDisplay(targetVar)} = ${formatNumericResult(root)}`,
       latex: `${varTex} = ${formatNumTex(root)}`,
     });
 
@@ -673,7 +678,7 @@ function trySolvePoly2(
     return {
       ok: false,
       formatted: '—',
-      error: `Tidak ada solusi real untuk "${targetVar}" (diskriminan D = ${formatNumericResult(D)} < 0).`,
+      error: `Tidak ada solusi real untuk "${formatVariableDisplay(targetVar)}" (diskriminan D = ${formatNumericResult(D)} < 0).`,
       steps,
       solverMethod: 'quadratic',
     };
@@ -686,12 +691,12 @@ function trySolvePoly2(
     const root = negB / twoA;
     steps.push({
       title: 'Substitusi ke rumus ABC (D = 0)',
-      expression: `${targetVar} = ${formatNumericResult(negB)} / ${formatNumericResult(twoA)}`,
+      expression: `${formatVariableDisplay(targetVar)} = ${formatNumericResult(negB)} / ${formatNumericResult(twoA)}`,
       latex: `${varTex} = \\frac{-${wrapNegativeTex(B)}}{2 \\cdot ${wrapNegativeTex(A)}} = \\frac{${formatNumTex(negB)}}{${formatNumTex(twoA)}}`,
     });
     steps.push({
-      title: `Akar persamaan ${targetVar}`,
-      expression: `${targetVar} = ${formatNumericResult(root)}`,
+      title: `Akar persamaan ${formatVariableDisplay(targetVar)}`,
+      expression: `${formatVariableDisplay(targetVar)} = ${formatNumericResult(root)}`,
       latex: `${varTex} = ${formatNumTex(root)}`,
     });
 
@@ -712,7 +717,7 @@ function trySolvePoly2(
 
   steps.push({
     title: 'Substitusi ke rumus kuadrat (rumus ABC)',
-    expression: `${targetVar} = (${formatNumericResult(negB)} ± sqrt(${formatNumericResult(D)})) / ${formatNumericResult(twoA)}`,
+    expression: `${formatVariableDisplay(targetVar)} = (${formatNumericResult(negB)} ± sqrt(${formatNumericResult(D)})) / ${formatNumericResult(twoA)}`,
     latex: `${varTex} = \\frac{-${wrapNegativeTex(B)} \\pm \\sqrt{${formatNumTex(D)}}}{2 \\cdot ${wrapNegativeTex(A)}} = \\frac{${formatNumTex(negB)} \\pm ${formatNumTex(sqrtD)}}{${formatNumTex(twoA)}}`,
   });
 
@@ -721,12 +726,12 @@ function trySolvePoly2(
   const f2 = formatNumericResult(x2);
 
   steps.push({
-    title: `Hitung kedua akar (${targetVar}₁ dan ${targetVar}₂)`,
-    expression: `${targetVar}₁ = ${f1},  ${targetVar}₂ = ${f2}`,
+    title: `Hitung kedua akar (${formatVariableDisplay(targetVar)}₁ dan ${formatVariableDisplay(targetVar)}₂)`,
+    expression: `${formatVariableDisplay(targetVar)}₁ = ${f1},  ${formatVariableDisplay(targetVar)}₂ = ${f2}`,
     latex: `${varTex}_{1} = ${formatNumTex(x1)}, \\quad ${varTex}_{2} = ${formatNumTex(x2)}`,
     note:
       best >= 0 && (x1 < 0 || x2 < 0)
-        ? `Nilai non-negatif ${targetVar} = ${formatNumericResult(best)} dipilih sebagai hasil utama.`
+        ? `Nilai non-negatif ${formatVariableDisplay(targetVar)} = ${formatNumericResult(best)} dipilih sebagai hasil utama.`
         : undefined,
   });
 
@@ -789,14 +794,14 @@ function trySolveSingleOccurrence(
   const steps: SolutionStep[] = [
     {
       title: 'Persamaan awal',
-      expression: rawEquation,
+      expression: formatExpressionDisplay(rawEquation),
       latex: expressionToLatex(rawEquation),
     },
   ];
   if (Object.keys(scope).length > 0 && subEqExpr !== rawEquation) {
     steps.push({
       title: 'Substitusi nilai variabel yang diketahui',
-      expression: subEqExpr,
+      expression: formatExpressionDisplay(subEqExpr),
       latex: `${safeExprToLatex(nodeToCleanExpr(subLhs))} = ${safeExprToLatex(nodeToCleanExpr(subRhs))}`,
     });
   }
@@ -805,18 +810,18 @@ function trySolveSingleOccurrence(
   const pushStep = (title: string, lhs: MathNode, rhsNum: number, note?: string) => {
     const lhsExpr = nodeToCleanExpr(unwrapOuterParens(lhs));
     const rhsExpr = formatNumericResult(rhsNum);
-    const full = `${lhsExpr} = ${rhsExpr}`;
-    if (steps[steps.length - 1]?.expression === full) return;
+    const fullDisplay = formatExpressionDisplay(`${lhsExpr} = ${rhsExpr}`);
+    if (steps[steps.length - 1]?.expression === fullDisplay) return;
     steps.push({
       title,
-      expression: full,
+      expression: fullDisplay,
       latex: `${safeExprToLatex(lhsExpr)} = ${formatNumTex(rhsNum)}`,
       note,
     });
   };
 
   if (lhsCount === 0) {
-    pushStep(`Pindahkan suku berisi ${targetVar} ke ruas kiri`, workingLhs, workingRhs);
+    pushStep(`Pindahkan suku berisi ${formatVariableDisplay(targetVar)} ke ruas kiri`, workingLhs, workingRhs);
   }
 
   let extraRoots: number[] | undefined;
@@ -1127,16 +1132,17 @@ function trySolveSingleOccurrence(
     return null;
   }
 
-  const finalExpr = `${targetVar} = ${formatNumericResult(workingRhs)}`;
+  const varDisplay = formatVariableDisplay(targetVar);
+  const finalExpr = `${varDisplay} = ${formatNumericResult(workingRhs)}`;
   const last = steps[steps.length - 1];
   if (!last || last.expression !== finalExpr) {
     steps.push({
-      title: `Hasil akhir ${targetVar}`,
+      title: `Hasil akhir ${varDisplay}`,
       expression: finalExpr,
       latex: `${varTex} = ${formatNumTex(workingRhs)}`,
     });
   } else {
-    last.title = `Hasil akhir ${targetVar}`;
+    last.title = `Hasil akhir ${varDisplay}`;
   }
 
   return {
@@ -1278,24 +1284,25 @@ export function solveFormulaWithSteps(
     const subRhsExpr = nodeToCleanExpr(subRhs);
     const varTex = variableToLatex(targetVar);
 
+    const varDisplay = formatVariableDisplay(targetVar);
     const subEqExpr = `${subLhsExpr} = ${subRhsExpr}`;
     const steps: SolutionStep[] = [
       {
         title: 'Persamaan awal',
-        expression: validation.normalized,
+        expression: formatExpressionDisplay(validation.normalized),
         latex: expressionToLatex(validation.normalized),
       },
     ];
     if (Object.keys(knownVariables).length > 0 && subEqExpr !== validation.normalized) {
       steps.push({
         title: 'Substitusi nilai variabel yang diketahui',
-        expression: subEqExpr,
+        expression: formatExpressionDisplay(subEqExpr),
         latex: `${safeExprToLatex(subLhsExpr)} = ${safeExprToLatex(subRhsExpr)}`,
       });
     }
     steps.push({
-      title: `Bentuk fungsi nol f(${targetVar}) = 0`,
-      expression: `(${subLhsExpr}) - (${subRhsExpr}) = 0`,
+      title: `Bentuk fungsi nol f(${varDisplay}) = 0`,
+      expression: formatExpressionDisplay(`(${subLhsExpr}) - (${subRhsExpr}) = 0`),
       latex: `\\left(${safeExprToLatex(subLhsExpr)}\\right) - \\left(${safeExprToLatex(subRhsExpr)}\\right) = 0`,
       note: 'Diselesaikan secara numerik dengan metode Newton-Raphson & biseksi.',
     });
@@ -1306,8 +1313,8 @@ export function solveFormulaWithSteps(
       const rhsCheck = evaluateExpression(rhsStr, { ...knownVariables, [targetVar]: val }, angleUnit);
 
       steps.push({
-        title: `Solusi numerik untuk ${targetVar}`,
-        expression: `${targetVar} = ${numericRes.formatted}`,
+        title: `Solusi numerik untuk ${varDisplay}`,
+        expression: `${varDisplay} = ${numericRes.formatted}`,
         latex: `${varTex} = ${formatNumTex(val)}`,
       });
 

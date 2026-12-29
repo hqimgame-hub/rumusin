@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useFirebase } from '../context/FirebaseContext';
+import { formatExpressionDisplay } from '../lib/latexMathBridge';
 import { BLUEPRINT_LIMITS, type CustomFormula, type FormulaCategory } from '../types/calculator';
 
 interface FormulaLibraryProps {
@@ -78,6 +79,7 @@ export function FormulaLibrary({
         return (
           f.name.toLowerCase().includes(q) ||
           f.expression.toLowerCase().includes(q) ||
+          formatExpressionDisplay(f.expression).toLowerCase().includes(q) ||
           f.description.toLowerCase().includes(q)
         );
       })
@@ -470,7 +472,7 @@ export function FormulaLibrary({
                     </div>
 
                     <div className="px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-[#07090E] border border-slate-200 dark:border-slate-800 font-mono text-sm text-slate-800 dark:text-slate-200 overflow-x-auto">
-                      {formula.expression}
+                      {formatExpressionDisplay(formula.expression)}
                     </div>
 
                     {formula.description && (

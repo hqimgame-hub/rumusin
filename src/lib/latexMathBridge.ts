@@ -127,7 +127,336 @@ const LATEX_FN_MAP: Record<string, string> = {
   nthRoot: 'nthRoot',
 };
 
+const CHEM_SUPERSCRIPT_DIGITS: Record<string, string> = {
+  '0': '⁰',
+  '1': '¹',
+  '2': '²',
+  '3': '³',
+  '4': '⁴',
+  '5': '⁵',
+  '6': '⁶',
+  '7': '⁷',
+  '8': '⁸',
+  '9': '⁹',
+};
+
+const CHEM_SUBSCRIPT_DIGITS: Record<string, string> = {
+  '0': '₀',
+  '1': '₁',
+  '2': '₂',
+  '3': '₃',
+  '4': '₄',
+  '5': '₅',
+  '6': '₆',
+  '7': '₇',
+  '8': '₈',
+  '9': '₉',
+};
+
+const CHEM_SUPERSCRIPT_TO_ASCII: Record<string, string> = {
+  '⁰': '0',
+  '¹': '1',
+  '²': '2',
+  '³': '3',
+  '⁴': '4',
+  '⁵': '5',
+  '⁶': '6',
+  '⁷': '7',
+  '⁸': '8',
+  '⁹': '9',
+  '⁺': '+',
+  '⁻': '-',
+};
+
+const CHEM_SUBSCRIPT_TO_ASCII: Record<string, string> = {
+  '₀': '0',
+  '₁': '1',
+  '₂': '2',
+  '₃': '3',
+  '₄': '4',
+  '₅': '5',
+  '₆': '6',
+  '₇': '7',
+  '₈': '8',
+  '₉': '9',
+};
+
+const NON_ION_RESERVED_ATOMS = new Set([
+  'sin', 'cos', 'tan', 'csc', 'sec', 'cot',
+  'asin', 'acos', 'atan', 'atan2',
+  'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh',
+  'ln', 'log', 'log10', 'log2', 'exp',
+  'sqrt', 'cbrt', 'nthRoot', 'abs', 'pow', 'mod',
+  'round', 'ceil', 'floor', 'sign', 'factorial', 'gamma',
+  'min', 'max', 'mean', 'median', 'std',
+  'Infinity', 'NaN', 'true', 'false', 'Ans',
+]);
+
+interface ChemicalIdentifierMeta {
+  isConc: boolean;
+  species: string;
+  chargeDigits: string;
+  chargeSign: '+' | '-' | null;
+}
+
+function parseChemicalIdentifierMeta(name: string): ChemicalIdentifierMeta | null {
+  let isConc = false;
+  let body = name;
+  if (body.startsWith('conc_') && body.length > 5) {
+    isConc = true;
+    body = body.slice(5);
+  }
+
+  let chargeDigits = '';
+  let chargeSign: '+' | '-' | null = null;
+  const chargeMatch = body.match(/^(.+)_(\d*)(plus|minus)$/);
+  if (chargeMatch) {
+    body = chargeMatch[1];
+    chargeDigits = chargeMatch[2] || '';
+    chargeSign = chargeMatch[3] === 'plus' ? '+' : '-';
+  }
+
+  if (!isConc && chargeSign === null) {
+    return null;
+  }
+  if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(body)) {
+    return null;
+  }
+
+  return {
+    isConc,
+    species: body,
+    chargeDigits,
+    chargeSign,
+  };
+}
+
+function formatSpeciesLatex(species: string): string {
+  // Format segments like "H_3O" -> "\mathrm{H}_{3}\mathrm{O}", "SO_4" -> "\mathrm{SO}_{4}", "H" -> "H"
+  if (!species.includes('_') && species.length === 1) {
+    return species;
+  }
+  if (!species.includes('_')) {
+    return `\\mathrm{${species}}`;
+  }
+  const parts = species.split('_');
+  let out = '';
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part) continue;
+    const match = part.match(/^(\d+)([a-zA-Z]*)$/);
+    if (i > 0 && match) {
+      out += `_{${match[1]}}`;
+      if (match[2]) {
+        out += match[2].length === 1 ? match[2] : `\\mathrm{${match[2]}}`;
+      }
+    } else if (i > 0) {
+      out += `_{${part}}`;
+    } else {
+      out += part.length === 1 ? part : `\\mathrm{${part}}`;
+    }
+  }
+  return out;
+}
+
+function formatSpeciesUnicode(species: string): string {
+  const parts = species.split('_');
+  if (parts.length === 1) return species;
+  let out = parts[0];
+  for (let i = 1; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part) continue;
+    const match = part.match(/^(\d+)([a-zA-Z]*)$/);
+    if (match) {
+      const subDigits = match[1]
+        .split('')
+        .map((d) => CHEM_SUBSCRIPT_DIGITS[d] ?? d)
+        .join('');
+      out += subDigits + (match[2] || '');
+    } else {
+      out += `_${part}`;
+    }
+  }
+  return out;
+}
+
+/**
+ * Formats an internal variable identifier into user-friendly Unicode notation
+ * for chemical ions and concentrations (e.g. `conc_H_plus` -> `[H⁺]`, `OH_minus` -> `OH⁻`).
+ * Leaves ordinary identifiers (e.g. `x`, `v_0`, `Ek`) unchanged.
+ */
+export function formatVariableDisplay(name: string): string {
+  const meta = parseChemicalIdentifierMeta(name);
+  if (!meta) return name;
+
+  const baseText = formatSpeciesUnicode(meta.species);
+  const chargeText = meta.chargeSign
+    ? meta.chargeDigits
+        .split('')
+        .map((d) => CHEM_SUPERSCRIPT_DIGITS[d] ?? d)
+        .join('') + (meta.chargeSign === '+' ? '⁺' : '⁻')
+    : '';
+  const combined = `${baseText}${chargeText}`;
+  return meta.isConc ? `[${combined}]` : combined;
+}
+
+/**
+ * Formats an expression string so internal chemical/ion variable identifiers display
+ * cleanly (e.g. `pH = -log(conc_H_plus)` -> `pH = -log([H⁺])`).
+ */
+export function formatExpressionDisplay(rawExpression: string): string {
+  if (!rawExpression) return rawExpression;
+  return rawExpression.replace(
+    /\b(conc_[a-zA-Z][a-zA-Z0-9_]*|[a-zA-Z][a-zA-Z0-9_]*_\d*(?:plus|minus))\b/g,
+    (token) => formatVariableDisplay(token)
+  );
+}
+
+function normalizeUnicodeScriptsForSpecies(raw: string): string {
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (CHEM_SUBSCRIPT_TO_ASCII[ch]) {
+      let digits = '';
+      while (i < raw.length && CHEM_SUBSCRIPT_TO_ASCII[raw[i]]) {
+        digits += CHEM_SUBSCRIPT_TO_ASCII[raw[i]];
+        i++;
+      }
+      i--;
+      out += `_${digits}`;
+      continue;
+    }
+    if (CHEM_SUPERSCRIPT_TO_ASCII[ch]) {
+      let sup = '';
+      while (i < raw.length && CHEM_SUPERSCRIPT_TO_ASCII[raw[i]]) {
+        sup += CHEM_SUPERSCRIPT_TO_ASCII[raw[i]];
+        i++;
+      }
+      i--;
+      out += `^{${sup}}`;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function parseIonChargeRaw(raw: string): { digits: string; sign: 'plus' | 'minus' } | null {
+  let s = raw.trim();
+  // Unwrap simple LaTeX text/font wrappers around charge symbols
+  for (let pass = 0; pass < 3; pass++) {
+    const m = s.match(/^\\(?:mathrm|text|mathit|textbf|textit|operatorname)\{([^{}]*)\}$/);
+    if (m) {
+      s = m[1].trim();
+      continue;
+    }
+    if (s.startsWith('{') && s.endsWith('}')) {
+      s = s.slice(1, -1).trim();
+      continue;
+    }
+    break;
+  }
+  s = normalizeUnicodeScriptsForSpecies(s)
+    .replace(/\^\{\s*([^{}]*)\s*\}/g, '$1')
+    .replace(/\s+/g, '');
+
+  const match = s.match(/^(\d*)([+\-−])$/);
+  if (!match) return null;
+  const digits = match[1] || '';
+  const sign = match[2] === '+' ? 'plus' : 'minus';
+  return { digits, sign };
+}
+
+function insertSubscriptUnderscores(species: string): string {
+  // Turn inline element digits like "SO4" -> "SO_4", "H3O" -> "H_3O" without doubling existing underscores
+  return species.replace(/([a-zA-Z])(\d+)/g, '$1_$2').replace(/_+/g, '_').replace(/_$/, '');
+}
+
+/**
+ * Parses a plain text or MathLive-like chemical ion / concentration input into
+ * a valid ASCII mathjs identifier (e.g. `[H^+]` -> `conc_H_plus`, `OH⁻` -> `OH_minus`).
+ * Returns `null` if input is not a chemical bracket or ion charge token.
+ */
+export function tryParseChemicalIdentifierInput(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const isBracketed =
+    (trimmed.startsWith('[') && trimmed.endsWith(']')) ||
+    (trimmed.startsWith('\\left[') && trimmed.endsWith('\\right]'));
+
+  if (isBracketed) {
+    const inner = trimmed.startsWith('\\left[')
+      ? trimmed.slice(6, -7)
+      : trimmed.slice(1, -1);
+    return tryParseChemicalBracketLatex(inner);
+  }
+
+  // Unbracketed ion charge like H^+, H^{+}, OH^-, Ca^{2+}, H⁺, OH⁻
+  const normalized = normalizeUnicodeScriptsForSpecies(trimmed).replace(/\s+/g, '');
+  const m = normalized.match(/^([a-zA-Z][a-zA-Z0-9_]*)\^(?:\{(\d*)([+\-−])\}|(\d*)([+\-−]))$/);
+  if (!m) return null;
+  const base = insertSubscriptUnderscores(m[1]);
+  if (NON_ION_RESERVED_ATOMS.has(base)) return null;
+  const digits = m[2] ?? m[4] ?? '';
+  const signChar = m[3] ?? m[5];
+  const sign = signChar === '+' ? 'plus' : 'minus';
+  return `${base}_${digits}${sign}`;
+}
+
+/**
+ * Preprocesses plain-text chemical concentration brackets (`[H^+]`, `[H+]`, `[H⁺]`, `[SO4^{2-}]`)
+ * and unbracketed ion charges (`H^+`, `OH^-`, `Ca^{2+}`, `H⁺`, `OH⁻`) into valid mathjs identifiers
+ * while leaving ordinary math expressions (`[a + b]`, `[x^2]`, `x^+2`, `x^{-2}`) untouched.
+ */
+export function normalizeChemicalNotation(raw: string): string {
+  if (!raw) return raw;
+
+  // 1. Convert bracketed species `[...]` when the interior is a chemical species (not a math expression).
+  //    Non-chemical grouping brackets like `[a + b]` or `[x^2]` become parentheses `(...)`.
+  let out = raw;
+  for (let i = 0; i < 6 && /\[[^[\]]+\]/.test(out); i++) {
+    out = out.replace(/\[([^\[\]]+)\]/g, (_full, inner: string) => {
+      const chem = tryParseChemicalBracketLatex(inner);
+      return chem ?? `(${inner})`;
+    });
+  }
+
+  // 2. Convert unbracketed ion charges: H^+, H^{+}, OH^-, Ca^{2+}, H⁺, OH⁻
+  // Do NOT match `x^+2` or `x^+y` (thanks to `(?!\w)` when unbraced) or `x^{-2}` (sign before digits).
+  out = out.replace(
+    /(?<![a-zA-Z0-9_(])([a-zA-Z][a-zA-Z0-9_]*)(?:\^\{(\d*)([+\-−])\}|\^(\d*)([+\-−])(?![a-zA-Z0-9_])|([⁰¹²³⁴⁵⁶⁷⁸⁹]*)([⁺⁻]))/g,
+    (full, base: string, bDigits?: string, bSign?: string, uDigits?: string, uSign?: string, supDigits?: string, supSign?: string) => {
+      if (NON_ION_RESERVED_ATOMS.has(base)) return full;
+      const digits =
+        bDigits !== undefined
+          ? bDigits
+          : uDigits !== undefined
+            ? uDigits
+            : (supDigits || '')
+                .split('')
+                .map((d) => CHEM_SUPERSCRIPT_TO_ASCII[d] ?? d)
+                .join('');
+      const rawSign = bSign ?? uSign ?? (supSign === '⁺' ? '+' : '-');
+      const sign = rawSign === '+' ? 'plus' : 'minus';
+      return `${insertSubscriptUnderscores(base)}_${digits}${sign}`;
+    }
+  );
+
+  return out;
+}
+
 function symbolToLatex(name: string): string {
+  const chemMeta = parseChemicalIdentifierMeta(name);
+  if (chemMeta) {
+    const baseTex = formatSpeciesLatex(chemMeta.species);
+    const chargeTex = chemMeta.chargeSign
+      ? `^{${chemMeta.chargeDigits}${chemMeta.chargeSign}}`
+      : '';
+    const inner = `${baseTex}${chargeTex}`;
+    return chemMeta.isConc ? `\\left[${inner}\\right]` : inner;
+  }
+
   if (name === 'pi') return '\\pi';
   if (name === 'phi') return '\\phi';
   if (name === 'tau') return '\\tau';
@@ -451,6 +780,11 @@ function readLatexArg(c: Cursor): string | null {
         const inner = readParenthesizedRaw(c);
         return inner !== null ? `\\left(${inner}\\right)` : '';
       }
+      if (c.src[c.pos] === '[') {
+        c.pos = cmdStart;
+        const inner = readSquareBracketGroupRaw(c);
+        return inner !== null ? `\\left[${inner}\\right]` : '';
+      }
       if (c.src[c.pos] === '|') {
         c.pos = cmdStart;
         const inner = readPipeGroupRaw(c);
@@ -484,6 +818,11 @@ function readLatexArg(c: Cursor): string | null {
     }
 
     return `\\${cmd}`;
+  }
+
+  if (c.src[c.pos] === '[') {
+    const inner = readSquareBracketGroupRaw(c);
+    return inner !== null ? `[${inner}]` : null;
   }
 
   return c.src[c.pos++];
@@ -620,9 +959,219 @@ function readPipeGroupRaw(c: Cursor): string | null {
   return c.src.slice(start, c.pos);
 }
 
+function readSquareBracketGroupRaw(c: Cursor): string | null {
+  skipSpaces(c);
+  let openType: 'plain' | 'left' | null = null;
+  if (c.src.startsWith('\\left[', c.pos)) {
+    c.pos += 6;
+    openType = 'left';
+  } else if (c.src[c.pos] === '[') {
+    c.pos += 1;
+    openType = 'plain';
+  } else {
+    return null;
+  }
+
+  let depth = 1;
+  const start = c.pos;
+  while (c.pos < c.src.length && depth > 0) {
+    if (c.src.startsWith('\\left[', c.pos)) {
+      depth++;
+      c.pos += 6;
+      continue;
+    }
+    if (c.src.startsWith('\\right]', c.pos)) {
+      depth--;
+      if (depth === 0) {
+        const inner = c.src.slice(start, c.pos);
+        c.pos += 7;
+        return inner;
+      }
+      c.pos += 7;
+      continue;
+    }
+    if (c.src[c.pos] === '[') depth++;
+    else if (c.src[c.pos] === ']') {
+      depth--;
+      if (depth === 0) {
+        const inner = c.src.slice(start, c.pos);
+        c.pos++;
+        return inner;
+      }
+    }
+    c.pos++;
+  }
+  const inner = c.src.slice(start, c.pos);
+  if (openType === 'left' && c.src.startsWith('\\right]', c.pos)) {
+    c.pos += 7;
+  }
+  return inner;
+}
+
+/**
+ * Checks whether the contents inside square brackets `[...]` or `\left[...\right]`
+ * represent a chemical concentration / ion species (e.g. `H^+`, `OH^-`, `Ca^{2+}`,
+ * `SO_4^{2-}`, `H_3O^+`, `H+`, `OH-`, `A`, `HA`) rather than a math grouping expression.
+ */
+function tryParseChemicalBracketLatex(rawInner: string): string | null {
+  const s = normalizeUnicodeScriptsForSpecies(rawInner).trim();
+  if (!s) return null;
+
+  const c: Cursor = { src: s, pos: 0 };
+  let species = '';
+  let chargeDigits = '';
+  let chargeSign: 'plus' | 'minus' | null = null;
+
+  while (c.pos < c.src.length) {
+    skipSpaces(c);
+    if (c.pos >= c.src.length) break;
+
+    const ch = c.src[c.pos];
+
+    if (c.src.startsWith('\\placeholder', c.pos)) {
+      c.pos += 12;
+      readBracketGroup(c);
+      readBracedGroup(c);
+      continue;
+    }
+    if (c.src.startsWith('\\displaystyle', c.pos)) {
+      c.pos += 13;
+      continue;
+    }
+    if (c.src.startsWith('\\textstyle', c.pos)) {
+      c.pos += 10;
+      continue;
+    }
+
+    if (ch === '\\') {
+      const cmd = readCommandName(c);
+      if (
+        cmd === 'mathrm' ||
+        cmd === 'mathit' ||
+        cmd === 'text' ||
+        cmd === 'textbf' ||
+        cmd === 'textit'
+      ) {
+        const grp = readBracedGroup(c);
+        if (!grp) return null;
+        // Recursively validate only letters/digits/subscripts/trailing charge
+        const subParsed = tryParseChemicalBracketLatex(grp);
+        if (!subParsed) return null;
+        const innerBody = subParsed.slice(5);
+        const subCharge = innerBody.match(/^(.+)_(\d*)(plus|minus)$/);
+        if (subCharge) {
+          if (chargeSign !== null) return null;
+          species += subCharge[1];
+          chargeDigits = subCharge[2] || '';
+          chargeSign = subCharge[3] === 'plus' ? 'plus' : 'minus';
+        } else {
+          if (chargeSign !== null) return null;
+          species += innerBody;
+        }
+        continue;
+      }
+      return null;
+    }
+
+    if (ch === '{') {
+      const grp = readBracedGroup(c);
+      if (grp === null) return null;
+      const subParsed = tryParseChemicalBracketLatex(grp);
+      if (!subParsed) return null;
+      const innerBody = subParsed.slice(5);
+      const subCharge = innerBody.match(/^(.+)_(\d*)(plus|minus)$/);
+      if (subCharge) {
+        if (chargeSign !== null) return null;
+        species += subCharge[1];
+        chargeDigits = subCharge[2] || '';
+        chargeSign = subCharge[3] === 'plus' ? 'plus' : 'minus';
+      } else {
+        if (chargeSign !== null) return null;
+        species += innerBody;
+      }
+      continue;
+    }
+
+    if (ch === '_') {
+      if (!species || chargeSign !== null) return null;
+      const sub = readSubscriptRaw(c);
+      if (!sub) return null;
+      const cleanSub = sub.replace(/\s+/g, '');
+      if (!/^[a-zA-Z0-9]+$/.test(cleanSub)) return null;
+      species += `_${cleanSub}`;
+      continue;
+    }
+
+    if (ch === '^') {
+      if (!species || chargeSign !== null) return null;
+      const expRaw = readPowerGroup(c) ?? '';
+      const charge = parseIonChargeRaw(expRaw);
+      if (!charge) return null;
+      chargeDigits = charge.digits;
+      chargeSign = charge.sign;
+      // Handle MathLive emitting superscript before subscript, e.g. H^{+}_{3}
+      continue;
+    }
+
+    if (/[a-zA-Z]/.test(ch)) {
+      if (chargeSign !== null) return null;
+      species += ch;
+      c.pos++;
+      continue;
+    }
+
+    if (/[0-9]/.test(ch)) {
+      if (!species || chargeSign !== null) return null;
+      let digits = '';
+      while (c.pos < c.src.length && /[0-9]/.test(c.src[c.pos])) {
+        digits += c.src[c.pos++];
+      }
+      // Check if digits directly precede a trailing `+`/`-` charge (e.g. `[Ca2+]` or `[SO42-]`)
+      skipSpaces(c);
+      if (
+        c.pos < c.src.length &&
+        (c.src[c.pos] === '+' || c.src[c.pos] === '-' || c.src[c.pos] === '−')
+      ) {
+        const signChar = c.src[c.pos++];
+        skipSpaces(c);
+        if (c.pos === c.src.length) {
+          chargeDigits = digits;
+          chargeSign = signChar === '+' ? 'plus' : 'minus';
+          continue;
+        }
+        return null;
+      }
+      species += `_${digits}`;
+      continue;
+    }
+
+    // Trailing bare charge without caret (e.g. plain text `[H+]` or `[OH-]`)
+    if (ch === '+' || ch === '-' || ch === '−') {
+      if (!species || chargeSign !== null) return null;
+      c.pos++;
+      skipSpaces(c);
+      if (c.pos !== c.src.length) return null;
+      chargeSign = ch === '+' ? 'plus' : 'minus';
+      continue;
+    }
+
+    return null;
+  }
+
+  if (!species || !/^[a-zA-Z][a-zA-Z0-9_]*$/.test(species)) return null;
+  if (!chargeSign && NON_ION_RESERVED_ATOMS.has(species)) return null;
+
+  const cleanSpecies = insertSubscriptUnderscores(species);
+  const chargeSuffix = chargeSign ? `_${chargeDigits}${chargeSign}` : '';
+  return `conc_${cleanSpecies}${chargeSuffix}`;
+}
+
 interface ParsedToken {
   text: string;
   kind: 'op' | 'atom' | 'open' | 'close' | 'comma';
+  implicit?: boolean;
+  chemAtom?: boolean;
+  spaceBefore?: boolean;
 }
 
 function parseSideLatex(rawLatex: string): string {
@@ -637,13 +1186,15 @@ function parseSideLatex(rawLatex: string): string {
       (prev.kind === 'atom' || prev.kind === 'close') &&
       (tok.kind === 'atom' || tok.kind === 'open')
     ) {
-      tokens.push({ text: '*', kind: 'op' });
+      tokens.push({ text: '*', kind: 'op', implicit: true });
     }
     tokens.push(tok);
   };
 
   while (c.pos < c.src.length) {
+    const loopStartPos = c.pos;
     skipSpaces(c);
+    const hadSpace = c.pos > loopStartPos;
     if (c.pos >= c.src.length) break;
 
     const ch = c.src[c.pos];
@@ -671,13 +1222,36 @@ function parseSideLatex(rawLatex: string): string {
       continue;
     }
 
-    // \left( ... \right) or \left[ ... \right]
-    if (c.src.startsWith('\\left(', c.pos) || c.src.startsWith('\\left[', c.pos)) {
+    // \left( ... \right)
+    if (c.src.startsWith('\\left(', c.pos)) {
       c.pos += 6;
       pushToken({ text: '(', kind: 'open' });
       continue;
     }
-    if (c.src.startsWith('\\right)', c.pos) || c.src.startsWith('\\right]', c.pos)) {
+    if (c.src.startsWith('\\right)', c.pos)) {
+      c.pos += 7;
+      pushToken({ text: ')', kind: 'close' });
+      continue;
+    }
+
+    // \left[ ... \right] or [...] — treat chemical species/concentrations as single variables
+    if (c.src.startsWith('\\left[', c.pos) || ch === '[') {
+      const isLeftBracket = c.src.startsWith('\\left[', c.pos);
+      const afterOpenPos = c.pos + (isLeftBracket ? 6 : 1);
+      const bracketInner = readSquareBracketGroupRaw(c);
+      if (bracketInner !== null) {
+        const chemIdent = tryParseChemicalBracketLatex(bracketInner);
+        if (chemIdent) {
+          pushToken({ text: chemIdent, kind: 'atom' });
+          continue;
+        }
+      }
+      // Fallback: treat square brackets as normal grouping parentheses
+      c.pos = afterOpenPos;
+      pushToken({ text: '(', kind: 'open' });
+      continue;
+    }
+    if (c.src.startsWith('\\right]', c.pos)) {
       c.pos += 7;
       pushToken({ text: ')', kind: 'close' });
       continue;
@@ -691,7 +1265,7 @@ function parseSideLatex(rawLatex: string): string {
       continue;
     }
 
-    if (ch === '(' || ch === '[') {
+    if (ch === '(') {
       c.pos++;
       pushToken({ text: '(', kind: 'open' });
       continue;
@@ -746,11 +1320,50 @@ function parseSideLatex(rawLatex: string): string {
       continue;
     }
 
-    // Power ^
+    // Power ^ (also recognizes chemical ion charges like H^+, OH^-, Ca^{2+}, SO_4^{2-})
     if (ch === '^') {
       const expRaw = readPowerGroup(c) ?? '';
-      const expParsed = expRaw ? parseSideLatex(expRaw) : '';
       const prev = tokens[tokens.length - 1];
+      const ionCharge = parseIonChargeRaw(expRaw);
+      if (
+        ionCharge &&
+        prev &&
+        prev.kind === 'atom' &&
+        /^[a-zA-Z][a-zA-Z0-9_]*$/.test(prev.text) &&
+        !NON_ION_RESERVED_ATOMS.has(prev.text) &&
+        !/_(\d*)(plus|minus)$/.test(prev.text)
+      ) {
+        // Merge adjacent bare letters (e.g. Ca^{2+}, OH^{-}, Fe^{3+}, SO_4^{2-})
+        // only when joined by implicit multiplication without spaces.
+        const mergedParts: string[] = [prev.text];
+        let curTok: ParsedToken = prev;
+        while (
+          curTok.chemAtom &&
+          !curTok.spaceBefore &&
+          tokens.length >= 3 &&
+          tokens[tokens.length - 2].kind === 'op' &&
+          tokens[tokens.length - 2].implicit &&
+          tokens[tokens.length - 3].chemAtom &&
+          !NON_ION_RESERVED_ATOMS.has(tokens[tokens.length - 3].text) &&
+          !/_(\d*)(plus|minus)$/.test(tokens[tokens.length - 3].text)
+        ) {
+          tokens.pop(); // curTok
+          tokens.pop(); // implicit '*'
+          curTok = tokens[tokens.length - 1];
+          mergedParts.unshift(curTok.text);
+        }
+        const mergedText = mergedParts.join('');
+        // Support MathLive emitting superscript before subscript, e.g. H^{+}_{3}
+        const trailingSub = readSubscriptRaw(c);
+        const baseName = trailingSub
+          ? sanitizeIdent(`${mergedText}_${trailingSub}`)
+          : mergedText;
+        curTok.text = `${insertSubscriptUnderscores(baseName)}_${ionCharge.digits}${ionCharge.sign}`;
+        curTok.chemAtom = false;
+        continue;
+      }
+
+      const expParsed = expRaw ? parseSideLatex(expRaw) : '';
       if (prev && prev.kind === 'atom' && !prev.text.startsWith('(')) {
         const needsParen = /[\s+\-*/]/.test(expParsed);
         prev.text = `${prev.text}^${needsParen ? `(${expParsed})` : expParsed}`;
@@ -895,7 +1508,10 @@ function parseSideLatex(rawLatex: string): string {
         if (argRaw === null) {
           skipSpaces(c);
           if (c.pos < c.src.length) {
-            if (c.src[c.pos] === '\\') {
+            if (c.src[c.pos] === '[') {
+              const bracketInner = readSquareBracketGroupRaw(c);
+              argExpr = bracketInner !== null ? parseSideLatex(`[${bracketInner}]`) : '';
+            } else if (c.src[c.pos] === '\\') {
               const nextArgLatex = readLatexArg(c);
               argExpr = nextArgLatex ? parseSideLatex(nextArgLatex) : '';
             } else if (/[0-9.]/.test(c.src[c.pos])) {
@@ -1000,7 +1616,7 @@ function parseSideLatex(rawLatex: string): string {
       const letter = c.src[c.pos++];
       const sub = readSubscriptRaw(c);
       const ident = sub ? sanitizeIdent(`${letter}_${sub}`) : letter;
-      pushToken({ text: ident, kind: 'atom' });
+      pushToken({ text: ident, kind: 'atom', chemAtom: true, spaceBefore: hadSpace });
       continue;
     }
 

@@ -20,6 +20,8 @@ import {
 } from '../lib/mathEngine';
 import {
   expressionToLatex,
+  formatExpressionDisplay,
+  formatVariableDisplay,
   latexToExpression,
   latexToUnit,
   unitToLatex,
@@ -226,7 +228,7 @@ export function FormulaEditorModal({
       const existing = varConfigs[varName];
       return {
         name: varName,
-        label: existing?.label ?? varName,
+        label: existing?.label ?? formatVariableDisplay(varName),
         unit: existing?.unit ?? '',
         defaultValue: existing?.defaultValue ?? '1',
       };
@@ -253,7 +255,11 @@ export function FormulaEditorModal({
     for (const v of inputsToRead) {
       const parsed = Number(v.defaultValue);
       if (!Number.isFinite(parsed) || v.defaultValue.trim() === '') {
-        return { ok: false, formatted: '—', error: `Isi nilai contoh untuk "${v.name}".` };
+        return {
+          ok: false,
+          formatted: '—',
+          error: `Isi nilai contoh untuk "${formatVariableDisplay(v.name)}".`,
+        };
       }
       scope[v.name] = parsed;
     }
@@ -410,7 +416,7 @@ export function FormulaEditorModal({
       return;
     }
 
-    const labelClean = customVarLabel.trim() || identifier;
+    const labelClean = customVarLabel.trim() || formatVariableDisplay(identifier);
     setRegisteredVars((prev) => (prev.includes(identifier) ? prev : [...prev, identifier]));
     setVarConfigs((prev) => ({
       ...prev,
@@ -683,10 +689,10 @@ export function FormulaEditorModal({
                           if (editorMode === 'visual') e.preventDefault();
                         }}
                         onClick={() => handleInsertVariable(v)}
-                        title={`Sisipkan kembali variabel ${v}`}
+                        title={`Sisipkan kembali variabel ${formatVariableDisplay(v)}`}
                         className="px-3 py-1.5 rounded-md border border-sky-500/40 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 font-mono text-sm font-semibold text-sky-700 dark:text-sky-300 transition-colors cursor-pointer"
                       >
-                        {v}
+                        {formatVariableDisplay(v)}
                       </button>
                     ))}
                   </>
@@ -811,7 +817,7 @@ export function FormulaEditorModal({
                     <div className="flex flex-wrap items-center gap-1.5 px-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
                       <span>Sintaks terjemahan:</span>
                       <code className="font-mono text-slate-700 dark:text-slate-300 break-all">
-                        {expression}
+                        {formatExpressionDisplay(expression)}
                       </code>
                     </div>
                   )}
@@ -943,8 +949,11 @@ export function FormulaEditorModal({
                     key={v.name}
                     className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 p-3 bg-slate-50/70 dark:bg-[#07090E]/70 items-center"
                   >
-                    <div className="col-span-1 sm:col-span-2 font-mono text-sm font-semibold text-sky-600 dark:text-sky-400 truncate">
-                      {v.name}
+                    <div
+                      className="col-span-1 sm:col-span-2 font-mono text-sm font-semibold text-sky-600 dark:text-sky-400 truncate"
+                      title={formatVariableDisplay(v.name)}
+                    >
+                      {formatVariableDisplay(v.name)}
                     </div>
                     <div className="col-span-1 sm:col-span-3 sm:order-4">
                       <input
@@ -971,7 +980,7 @@ export function FormulaEditorModal({
                     <div className="col-span-1 sm:col-span-3 sm:order-3">
                       <MathLiveField
                         size="compact"
-                        ariaLabel={`Satuan variabel ${v.name}`}
+                        ariaLabel={`Satuan variabel ${formatVariableDisplay(v.name)}`}
                         placeholder="Satuan (m/s²)"
                         value={varUnitLatexMap[v.name] ?? unitToLatex(v.unit)}
                         onChange={(nextLatex) => {
@@ -998,7 +1007,9 @@ export function FormulaEditorModal({
                   Uji Hasil dengan Nilai Default ({angleUnit.toUpperCase()})
                 </span>
                 <span className="font-mono text-base font-semibold text-sky-600 dark:text-sky-400 tabular-nums">
-                  {validation.isEquation && activePreviewTarget ? `${activePreviewTarget} = ` : ''}
+                  {validation.isEquation && activePreviewTarget
+                    ? `${formatVariableDisplay(activePreviewTarget)} = `
+                    : ''}
                   {previewEvaluation.ok ? previewEvaluation.formatted : previewEvaluation.error}
                   {previewEvaluation.ok &&
                     (detectedVariables.find((v) => v.name === activePreviewTarget)?.unit || resultUnit) &&
@@ -1022,7 +1033,7 @@ export function FormulaEditorModal({
                           : 'bg-white dark:bg-[#0F141F] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
                     >
-                      {v.name}
+                      {formatVariableDisplay(v.name)}
                     </button>
                   ))}
                 </div>

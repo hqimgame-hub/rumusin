@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Check, Copy, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { useFirebase } from '../context/FirebaseContext';
+import { formatExpressionDisplay, formatVariableDisplay } from '../lib/latexMathBridge';
 import type { CalculationHistoryItem } from '../types/calculator';
 
 interface HistoryViewProps {
@@ -169,14 +170,14 @@ export function HistoryView({ onReloadHistoryItem }: HistoryViewProps) {
                 </div>
 
                 <div className="font-mono text-sm sm:text-base text-slate-900 dark:text-slate-100 break-all">
-                  {item.expression}
+                  {formatExpressionDisplay(item.expression)}
                 </div>
 
                 {item.inputs && item.inputs.length > 0 && (
                   <div className="text-xs sm:text-sm font-mono text-slate-500 dark:text-slate-400 flex flex-wrap gap-x-3 gap-y-1">
                     {item.inputs.map((inp, idx) => (
                       <span key={`${inp.name}-${idx}`}>
-                        {inp.name} = {inp.value}
+                        {formatVariableDisplay(inp.name)} = {inp.value}
                         {inp.unit ? ` ${inp.unit}` : ''}
                       </span>
                     ))}

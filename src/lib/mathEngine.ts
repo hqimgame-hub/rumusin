@@ -1,5 +1,9 @@
 import { create, all, type MathNode } from 'mathjs';
 import type { AngleUnit } from '../types/calculator';
+import {
+  normalizeChemicalNotation,
+  tryParseChemicalIdentifierInput,
+} from './latexMathBridge';
 
 const math = create(all, {
   number: 'number',
@@ -65,6 +69,10 @@ export function isReservedMathSymbol(name: string): boolean {
 }
 
 export function sanitizeVariableIdentifier(raw: string): string {
+  const chemIdent = tryParseChemicalIdentifierInput(raw);
+  if (chemIdent) {
+    return chemIdent.slice(0, 40);
+  }
   const cleaned = raw
     .trim()
     .replace(/\s+/g, '_')
@@ -75,10 +83,11 @@ export function sanitizeVariableIdentifier(raw: string): string {
 }
 
 /**
- * Normalizes friendly unicode operators into standard mathjs expression syntax.
+ * Normalizes friendly unicode operators and chemical ion/concentration notation
+ * into standard mathjs expression syntax.
  */
 export function normalizeExpression(raw: string): string {
-  return raw
+  const base = raw
     .replace(/×/g, '*')
     .replace(/÷/g, '/')
     .replace(/−/g, '-')
@@ -86,6 +95,7 @@ export function normalizeExpression(raw: string): string {
     .replace(/√\(/g, 'sqrt(')
     .replace(/√([0-9a-zA-Z_]+)/g, 'sqrt($1)')
     .trim();
+  return normalizeChemicalNotation(base);
 }
 
 export interface ExpressionValidationResult {

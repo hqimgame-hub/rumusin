@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useFirebase } from '../context/FirebaseContext';
 import { validateExpression } from '../lib/mathEngine';
+import { formatExpressionDisplay, formatVariableDisplay } from '../lib/latexMathBridge';
 import { solveFormulaWithSteps, type SolveWithStepsResult } from '../lib/stepSolver';
 import { MathLatexDisplay } from './MathLiveField';
 import type { CustomFormula, HistoryInputEntry } from '../types/calculator';
@@ -118,11 +119,15 @@ export function FormulaRunner({
     const scope: Record<string, number> = {};
     for (const field of inputFields) {
       const raw = (values[field.name] ?? '').trim();
+      const displayLabel =
+        field.label && field.label !== field.name
+          ? field.label
+          : formatVariableDisplay(field.name);
       if (raw === '') {
         return {
           ok: false,
           formatted: '—',
-          error: `Masukkan nilai untuk ${field.label || field.name}.`,
+          error: `Masukkan nilai untuk ${displayLabel}.`,
           steps: [],
         };
       }
@@ -131,7 +136,7 @@ export function FormulaRunner({
         return {
           ok: false,
           formatted: '—',
-          error: `Nilai "${field.name}" harus berupa angka valid.`,
+          error: `Nilai "${formatVariableDisplay(field.name)}" harus berupa angka valid.`,
           steps: [],
         };
       }
@@ -211,7 +216,7 @@ export function FormulaRunner({
 
     const resultText =
       parsedExpr.isEquation && activeTargetVar
-        ? `${activeTargetVar} = ${evaluation.formatted}`
+        ? `${formatVariableDisplay(activeTargetVar)} = ${evaluation.formatted}`
         : evaluation.formatted;
 
     await addHistoryEntry({
@@ -264,7 +269,7 @@ export function FormulaRunner({
       </div>
 
       <div className="px-4 py-3 rounded-lg bg-slate-50 dark:bg-[#07090E] border border-slate-200 dark:border-slate-800 font-mono text-sm sm:text-base text-slate-800 dark:text-slate-200 overflow-x-auto">
-        {formula.expression}
+        {formatExpressionDisplay(formula.expression)}
       </div>
 
       {parsedExpr.isEquation && variableFields.length > 1 && (
@@ -298,10 +303,13 @@ export function FormulaRunner({
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 border border-transparent'
                   }`}
                 >
-                  <span className="font-mono font-semibold">{field.name}</span>
-                  {field.label !== field.name && (
-                    <span className="text-xs sm:text-sm opacity-80">· {field.label}</span>
-                  )}
+                  <span className="font-mono font-semibold">
+                    {formatVariableDisplay(field.name)}
+                  </span>
+                  {field.label !== field.name &&
+                    field.label !== formatVariableDisplay(field.name) && (
+                      <span className="text-xs sm:text-sm opacity-80">· {field.label}</span>
+                    )}
                 </button>
               );
             })}
@@ -331,9 +339,10 @@ export function FormulaRunner({
                 <label key={field.name} className="block space-y-1.5">
                   <span className="flex items-center justify-between gap-2 text-sm text-slate-600 dark:text-slate-400">
                     <span className="truncate font-medium">
-                      {field.label !== field.name
-                        ? `${field.label} (${field.name})`
-                        : field.name}
+                      {field.label !== field.name &&
+                      field.label !== formatVariableDisplay(field.name)
+                        ? `${field.label} (${formatVariableDisplay(field.name)})`
+                        : formatVariableDisplay(field.name)}
                     </span>
                     {field.unit && (
                       <span className="font-mono text-xs text-slate-500 dark:text-slate-400 shrink-0">
@@ -371,7 +380,11 @@ export function FormulaRunner({
           <div className="min-w-0">
             <span className="text-sm font-medium text-slate-500 dark:text-slate-400 block">
               {parsedExpr.isEquation && targetField
-                ? `Hasil (${targetField.label !== targetField.name ? targetField.label : targetField.name})`
+                ? `Hasil (${
+                    targetField.label !== targetField.name
+                      ? targetField.label
+                      : formatVariableDisplay(targetField.name)
+                  })`
                 : 'Hasil Perhitungan'}
             </span>
             {evaluation.ok &&
@@ -382,7 +395,7 @@ export function FormulaRunner({
                   {evaluation.allFormatted
                     .map(
                       (val, idx) =>
-                        `${activeTargetVar || 'x'}${idx + 1 === 1 ? '₁' : '₂'} = ${val}${
+                        `${formatVariableDisplay(activeTargetVar || 'x')}${idx + 1 === 1 ? '₁' : '₂'} = ${val}${
                           activeResultUnit ? ` ${activeResultUnit}` : ''
                         }`
                     )
@@ -393,7 +406,7 @@ export function FormulaRunner({
           <div className="text-right min-w-0 ml-auto">
             {parsedExpr.isEquation && activeTargetVar && (
               <span className="text-lg sm:text-xl font-mono font-semibold text-slate-500 dark:text-slate-400 mr-2">
-                {activeTargetVar} =
+                {formatVariableDisplay(activeTargetVar)} =
               </span>
             )}
             <span
