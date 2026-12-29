@@ -302,9 +302,18 @@ function createEvaluationScope(
     pow: (a: number, b: number) => Math.pow(a, b),
     mod: (a: number, b: number) => ((a % b) + b) % b,
 
-    sin: (x: number) => Math.sin(angleUnit === 'deg' ? toRad(x) : x),
-    cos: (x: number) => Math.cos(angleUnit === 'deg' ? toRad(x) : x),
-    tan: (x: number) => Math.tan(angleUnit === 'deg' ? toRad(x) : x),
+    sin: (x: number) => {
+      const r = Math.sin(angleUnit === 'deg' ? toRad(x) : x);
+      return Math.abs(r) < 1e-15 ? 0 : r;
+    },
+    cos: (x: number) => {
+      const r = Math.cos(angleUnit === 'deg' ? toRad(x) : x);
+      return Math.abs(r) < 1e-15 ? 0 : r;
+    },
+    tan: (x: number) => {
+      const r = Math.tan(angleUnit === 'deg' ? toRad(x) : x);
+      return Math.abs(r) < 1e-15 ? 0 : r;
+    },
     asin: (x: number) => (angleUnit === 'deg' ? toDeg(Math.asin(x)) : Math.asin(x)),
     acos: (x: number) => (angleUnit === 'deg' ? toDeg(Math.acos(x)) : Math.acos(x)),
     atan: (x: number) => (angleUnit === 'deg' ? toDeg(Math.atan(x)) : Math.atan(x)),
@@ -330,13 +339,207 @@ export interface EvaluationResult {
   error?: string;
 }
 
+export interface ScientificParts {
+  mantissa: string;
+  exp: number;
+}
+
+const SUPERSCRIPT_DIGITS_MAP: Record<string, string> = {
+  '0': '⁰',
+  '1': '¹',
+  '2': '²',
+  '3': '³',
+  '4': '⁴',
+  '5': '⁵',
+  '6': '⁶',
+  '7': '⁷',
+  '8': '⁸',
+  '9': '⁹',
+  '-': '⁻',
+  '+': '',
+};
+
+const SUPERSCRIPT_TO_ASCII_MAP: Record<string, string> = {
+  '⁰': '0',
+  '¹': '1',
+  '²': '2',
+  '³': '3',
+  '⁴': '4',
+  '⁵': '5',
+  '⁶': '6',
+  '⁷': '7',
+  '⁸': '8',
+  '⁹': '9',
+  '⁻': '-',
+  '⁺': '+',
+};
+
+export function toUnicodeSuperscript(exp: number | string): string {
+  return String(exp)
+    .replace(/^\+/, '')
+    .split('')
+    .map((ch) => SUPERSCRIPT_DIGITS_MAP[ch] ?? ch)
+    .join('');
+}
+
+function normalizeDecimalAndSuperscripts(raw: string): string {
+  return raw
+    .trim()
+    .replace(/−/g, '-')
+    .replace(/,/g, '.')
+    .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+/g, (seq) => {
+      const ascii = seq
+        .split('')
+        .map((c) => SUPERSCRIPT_TO_ASCII_MAP[c] ?? c)
+        .join('');
+      return `^${ascii}`;
+    });
+}
+
+function cleanMantissaText(mantissa: string): string {
+  const normalized = mantissa.trim().replace(/−/g, '-').replace(/,/g, '.');
+  const num = Number(normalized);
+  if (!Number.isFinite(num)) return normalized;
+  return String(num);
+}
+
+/**
+ * Extracts explicit scientific notation parts (`3e8`, `9.11e-31`, `3*10^8`, `3×10^8`, `10^-3`, `3×10⁸`)
+ * ONLY when the user explicitly wrote a power-of-10 notation. Returns null for plain numbers like `5` or `300000000`.
+ */
+export function extractExplicitScientificNotation(raw: string): ScientificParts | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const s = normalizeDecimalAndSuperscripts(trimmed);
+
+  // 1. E-notation: 3e8, -9.11E-31, .5e+4
+  const eMatch = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+))[eE]([+-]?\d+)$/);
+  if (eMatch) {
+    const mantissaNum = Number(eMatch[1]);
+    const exp = parseInt(eMatch[2], 10);
+    if (Number.isFinite(mantissaNum) && Number.isInteger(exp)) {
+      return { mantissa: eMatch[1].replace(/^\+/, ''), exp };
+    }
+    return null;
+  }
+
+  // 2. Explicit multiplier: 3 * 10^8, 9.11×10^(-31), 3x10^{8}, 3·10^-4
+  const mulMatch = s.match(
+    /^([+-]?(?:\d+\.?\d*|\.\d+))\s*[*×xX·]\s*10\s*\^\s*(?:\(\s*([+-]?\d+)\s*\)|\{\s*([+-]?\d+)\s*\}|([+-]?\d+))$/
+  );
+  if (mulMatch) {
+    const mantissaNum = Number(mulMatch[1]);
+    const expStr = mulMatch[2] ?? mulMatch[3] ?? mulMatch[4];
+    const exp = parseInt(expStr, 10);
+    if (Number.isFinite(mantissaNum) && Number.isInteger(exp)) {
+      return { mantissa: mulMatch[1].replace(/^\+/, ''), exp };
+    }
+    return null;
+  }
+
+  // 3. Standalone power of 10: 10^8, -10^-31, 10^{23}
+  const powOnlyMatch = s.match(
+    /^([+-])?\s*10\s*\^\s*(?:\(\s*([+-]?\d+)\s*\)|\{\s*([+-]?\d+)\s*\}|([+-]?\d+))$/
+  );
+  if (powOnlyMatch) {
+    const sign = powOnlyMatch[1] === '-' ? '-' : '';
+    const expStr = powOnlyMatch[2] ?? powOnlyMatch[3] ?? powOnlyMatch[4];
+    const exp = parseInt(expStr, 10);
+    if (Number.isInteger(exp)) {
+      return { mantissa: `${sign}1`, exp };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Parses any user numeric input including plain numbers, Indonesian decimal commas,
+ * e-notation (`3e8`, `9.11e-31`), and explicit `×10^` forms (`3*10^8`, `9.11×10^-31`, `3×10⁸`).
+ */
+export function parseScientificInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const explicit = extractExplicitScientificNotation(trimmed);
+  if (explicit) {
+    const combined = Number(`${cleanMantissaText(explicit.mantissa)}e${explicit.exp}`);
+    return Number.isFinite(combined) ? combined : null;
+  }
+
+  const normalized = trimmed.replace(/−/g, '-').replace(/,/g, '.');
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(normalized)) {
+    return null;
+  }
+  const num = Number(normalized);
+  return Number.isFinite(num) ? num : null;
+}
+
+/**
+ * Parses or decomposes a numeric string into `{ mantissa, exp }` for the `×10ⁿ` input controls.
+ * For example: `'300000000'` -> `{ mantissa: '3', exp: 8 }`, `'0.001'` -> `{ mantissa: '1', exp: -3 }`.
+ */
+export function parseScientificParts(raw: string): ScientificParts | null {
+  const explicit = extractExplicitScientificNotation(raw);
+  if (explicit) return explicit;
+
+  const num = parseScientificInput(raw);
+  if (num === null) return null;
+  if (num === 0) return { mantissa: '0', exp: 0 };
+
+  const expStr = Number(num.toPrecision(12)).toExponential();
+  const match = expStr.match(/^(-?\d+(?:\.\d+)?)e([+-]?\d+)$/);
+  if (!match) return null;
+  return {
+    mantissa: match[1],
+    exp: parseInt(match[2], 10),
+  };
+}
+
+/**
+ * Builds a canonical numeric string from mantissa and integer exponent inputs.
+ * Example: `('9.11', '-31')` -> `'9.11e-31'`, `('3', '0')` -> `'3'`.
+ */
+export function composeScientificString(mantissaRaw: string, expRaw: string): string {
+  const mantissa = mantissaRaw.trim().replace(/−/g, '-').replace(/,/g, '.');
+  if (!mantissa) return '';
+  const expTrim = expRaw.trim().replace(/−/g, '-');
+  if (!expTrim || expTrim === '-' || expTrim === '+') return mantissa;
+  const expNum = parseInt(expTrim, 10);
+  if (!Number.isInteger(expNum) || expNum === 0) return mantissa;
+  return `${mantissa}e${expNum}`;
+}
+
+export function formatScientificPartsUnicode(parts: ScientificParts): string {
+  if (parts.exp === 0) return parts.mantissa;
+  return `${parts.mantissa} × 10${toUnicodeSuperscript(parts.exp)}`;
+}
+
+export function formatScientificPartsLatex(parts: ScientificParts): string {
+  if (parts.exp === 0) return parts.mantissa;
+  return `${parts.mantissa} \\times 10^{${parts.exp}}`;
+}
+
+/**
+ * Formats exponential strings like `'8.199e-14'` into `'8.199 × 10⁻¹⁴'` for display.
+ * Leaves ordinary decimal strings unchanged.
+ */
+export function formatScientificUnicode(formatted: string): string {
+  if (!formatted) return formatted;
+  return formatted.replace(
+    /(-?\d+(?:\.\d+)?)[eE]([+-]?\d+)/g,
+    (_full, mantissa: string, exp: string) =>
+      `${mantissa} × 10${toUnicodeSuperscript(exp)}`
+  );
+}
+
 export function formatNumericResult(num: number): string {
   if (!Number.isFinite(num)) {
     if (Number.isNaN(num)) return 'Tak Terdefinisi';
     return num > 0 ? '∞' : '-∞';
   }
 
-  if (Math.abs(num) < 1e-13) {
+  if (num === 0 || Math.abs(num) < 1e-300) {
     return '0';
   }
 
@@ -469,9 +672,10 @@ export function solveEquation(
       const r = rhsCompiled.evaluate(scope);
       if (typeof l !== 'number' || typeof r !== 'number') return null;
       if (!Number.isFinite(l) || !Number.isFinite(r)) return null;
+      const maxSide = Math.max(Math.abs(l), Math.abs(r));
       return {
         diff: l - r,
-        scale: Math.max(1, Math.abs(l), Math.abs(r)),
+        scale: maxSide > 0 ? maxSide : 1,
       };
     };
 
@@ -512,7 +716,7 @@ export function solveEquation(
           deriv = (cur.diff - minus.diff) / h;
         }
 
-        if (deriv === null || !Number.isFinite(deriv) || Math.abs(deriv) < 1e-14) {
+        if (deriv === null || !Number.isFinite(deriv) || Math.abs(deriv) < 1e-300) {
           break;
         }
 

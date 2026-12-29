@@ -15,7 +15,9 @@ import {
 import { useFirebase } from '../context/FirebaseContext';
 import {
   evaluateExpression,
+  formatScientificUnicode,
   isReservedMathSymbol,
+  parseScientificInput,
   renameVariableInExpression,
   sanitizeVariableIdentifier,
   solveEquation,
@@ -36,6 +38,7 @@ import {
   MathLiveField,
   type MathLiveFieldHandle,
 } from './MathLiveField';
+import { ScientificNumberInput } from './ScientificNumberInput';
 import {
   BLUEPRINT_LIMITS,
   type CustomFormula,
@@ -276,8 +279,8 @@ export function FormulaEditorModal({
         : detectedVariables;
 
     for (const v of inputsToRead) {
-      const parsed = Number(v.defaultValue);
-      if (!Number.isFinite(parsed) || v.defaultValue.trim() === '') {
+      const parsed = parseScientificInput(v.defaultValue);
+      if (parsed === null || v.defaultValue.trim() === '') {
         return {
           ok: false,
           formatted: '—',
@@ -290,8 +293,8 @@ export function FormulaEditorModal({
     if (validation.isEquation && target) {
       const targetMeta = detectedVariables.find((v) => v.name === target);
       const seed =
-        targetMeta && targetMeta.defaultValue.trim() !== '' && Number.isFinite(Number(targetMeta.defaultValue))
-          ? Number(targetMeta.defaultValue)
+        targetMeta && targetMeta.defaultValue.trim() !== ''
+          ? parseScientificInput(targetMeta.defaultValue) ?? undefined
           : undefined;
       return solveEquation(validation.normalized, scope, target, angleUnit, seed);
     }
@@ -1158,19 +1161,18 @@ export function FormulaEditorModal({
                             {formatVariableDisplay(v.name)}
                           </div>
                         )}
-                        <div className="col-span-1 sm:col-span-3 sm:order-4">
-                          <input
-                            type="number"
-                            step="any"
+                        <div className="col-span-2 sm:col-span-4 sm:order-4">
+                          <ScientificNumberInput
+                            size="compact"
                             placeholder="Default"
+                            ariaLabel={`Nilai default variabel ${formatVariableDisplay(v.name)}`}
                             value={v.defaultValue}
-                            onChange={(e) =>
-                              handleVariableChange(v.name, 'defaultValue', e.target.value)
+                            onChange={(nextVal) =>
+                              handleVariableChange(v.name, 'defaultValue', nextVal)
                             }
-                            className="w-full px-3 py-2 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] font-mono text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
                           />
                         </div>
-                        <div className="col-span-1 sm:col-span-4 sm:order-2">
+                        <div className="col-span-1 sm:col-span-3 sm:order-2">
                           <input
                             type="text"
                             maxLength={80}
@@ -1220,7 +1222,9 @@ export function FormulaEditorModal({
                   {validation.isEquation && activePreviewTarget
                     ? `${formatVariableDisplay(activePreviewTarget)} = `
                     : ''}
-                  {previewEvaluation.ok ? previewEvaluation.formatted : previewEvaluation.error}
+                  {previewEvaluation.ok
+                    ? formatScientificUnicode(previewEvaluation.formatted)
+                    : previewEvaluation.error}
                   {previewEvaluation.ok &&
                     (detectedVariables.find((v) => v.name === activePreviewTarget)?.unit || resultUnit) &&
                     ` ${detectedVariables.find((v) => v.name === activePreviewTarget)?.unit || resultUnit}`}

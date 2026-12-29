@@ -10,10 +10,17 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useFirebase } from '../context/FirebaseContext';
-import { validateExpression } from '../lib/mathEngine';
+import {
+  extractExplicitScientificNotation,
+  formatScientificUnicode,
+  parseScientificInput,
+  validateExpression,
+  type ScientificParts,
+} from '../lib/mathEngine';
 import { formatExpressionDisplay, formatVariableDisplay } from '../lib/latexMathBridge';
 import { solveFormulaWithSteps, type SolveWithStepsResult } from '../lib/stepSolver';
 import { MathLatexDisplay } from './MathLiveField';
+import { ScientificNumberInput } from './ScientificNumberInput';
 import type { CustomFormula, HistoryInputEntry } from '../types/calculator';
 
 interface FormulaRunnerProps {
@@ -117,6 +124,7 @@ export function FormulaRunner({
 
   const evaluation: SolveWithStepsResult = useMemo(() => {
     const scope: Record<string, number> = {};
+    const scientificDisplay: Record<string, ScientificParts> = {};
     for (const field of inputFields) {
       const raw = (values[field.name] ?? '').trim();
       const displayLabel =
@@ -131,20 +139,24 @@ export function FormulaRunner({
           steps: [],
         };
       }
-      const num = Number(raw);
-      if (!Number.isFinite(num)) {
+      const num = parseScientificInput(raw);
+      if (num === null) {
         return {
           ok: false,
           formatted: '—',
-          error: `Nilai "${formatVariableDisplay(field.name)}" harus berupa angka valid.`,
+          error: `Nilai "${formatVariableDisplay(field.name)}" harus berupa angka valid (contoh: 3, 3e8, atau 9.11×10^-31).`,
           steps: [],
         };
       }
       scope[field.name] = num;
+      const explicitSci = extractExplicitScientificNotation(raw);
+      if (explicitSci && explicitSci.exp !== 0) {
+        scientificDisplay[field.name] = explicitSci;
+      }
     }
 
     const seedRaw = targetField?.defaultValue?.trim() ?? '';
-    const parsedSeed = seedRaw !== '' ? Number(seedRaw) : undefined;
+    const parsedSeed = seedRaw !== '' ? parseScientificInput(seedRaw) ?? undefined : undefined;
     const preferredSeed =
       typeof parsedSeed === 'number' && Number.isFinite(parsedSeed)
         ? parsedSeed
@@ -155,7 +167,8 @@ export function FormulaRunner({
       scope,
       activeTargetVar,
       angleUnit,
-      preferredSeed
+      preferredSeed,
+      scientificDisplay
     );
   }, [
     inputFields,
@@ -207,17 +220,25 @@ export function FormulaRunner({
 
   const handleSaveToHistory = async () => {
     if (!evaluation.ok) return;
-    const inputs: HistoryInputEntry[] = inputFields.map((f) => ({
-      name: f.name,
-      label: f.label,
-      value: values[f.name] ?? '',
-      unit: f.unit,
-    }));
+    const inputs: HistoryInputEntry[] = inputFields.map((f) => {
+      const raw = (values[f.name] ?? '').trim();
+      const explicit = extractExplicitScientificNotation(raw);
+      const canonical = explicit
+        ? `${explicit.mantissa}e${explicit.exp}`
+        : raw;
+      return {
+        name: f.name,
+        label: f.label,
+        value: canonical,
+        unit: f.unit,
+      };
+    });
 
+    const formattedDisplay = formatScientificUnicode(evaluation.formatted);
     const resultText =
       parsedExpr.isEquation && activeTargetVar
-        ? `${formatVariableDisplay(activeTargetVar)} = ${evaluation.formatted}`
-        : evaluation.formatted;
+        ? `${formatVariableDisplay(activeTargetVar)} = ${formattedDisplay}`
+        : formattedDisplay;
 
     await addHistoryEntry({
       sourceType: 'formula',
@@ -350,15 +371,17 @@ export function FormulaRunner({
                       </span>
                     )}
                   </span>
-                  <input
-                    type="number"
-                    step="any"
+                  <ScientificNumberInput
                     value={values[field.name] ?? ''}
-                    onChange={(e) =>
-                      setValues((prev) => ({ ...prev, [field.name]: e.target.value }))
+                    onChange={(nextVal) =>
+                      setValues((prev) => ({ ...prev, [field.name]: nextVal }))
                     }
                     placeholder="0"
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#07090E] font-mono text-base sm:text-sm text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+                    ariaLabel={
+                      field.label !== field.name
+                        ? field.label
+                        : formatVariableDisplay(field.name)
+                    }
                   />
                 </label>
               ))}
@@ -395,7 +418,7 @@ export function FormulaRunner({
                   {evaluation.allFormatted
                     .map(
                       (val, idx) =>
-                        `${formatVariableDisplay(activeTargetVar || 'x')}${idx + 1 === 1 ? '₁' : '₂'} = ${val}${
+                        `${formatVariableDisplay(activeTargetVar || 'x')}${idx + 1 === 1 ? '₁' : '₂'} = ${formatScientificUnicode(val)}${
                           activeResultUnit ? ` ${activeResultUnit}` : ''
                         }`
                     )
@@ -416,7 +439,7 @@ export function FormulaRunner({
                   : 'text-slate-400 dark:text-slate-500'
               }`}
             >
-              {evaluation.formatted}
+              {formatScientificUnicode(evaluation.formatted)}
             </span>
             {evaluation.ok && activeResultUnit && (
               <span className="text-sm font-mono text-slate-500 dark:text-slate-400 ml-1.5">

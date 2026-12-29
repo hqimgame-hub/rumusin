@@ -523,6 +523,20 @@ function astToLatex(node: MathNode, parentPrec = 0): string {
     }
     case 'ConstantNode': {
       const val = (node as unknown as { value: unknown }).value;
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        const abs = Math.abs(val);
+        const str =
+          abs >= 1e12 || (abs > 0 && abs < 1e-6)
+            ? Number(val.toPrecision(10)).toExponential().replace('e+', 'e')
+            : String(val);
+        const sciMatch = str.match(/^(-?\d+(?:\.\d+)?)[eE]([+-]?\d+)$/);
+        if (sciMatch) {
+          const exp = sciMatch[2].replace(/^\+/, '');
+          const tex = `${sciMatch[1]} \\times 10^{${exp}}`;
+          return parentPrec >= 20 ? `\\left(${tex}\\right)` : tex;
+        }
+        return str;
+      }
       return String(val);
     }
     case 'SymbolNode': {

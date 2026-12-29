@@ -10,9 +10,13 @@ import {
   evaluateExpression,
   extractVariablesFromNode,
   formatNumericResult,
+  formatScientificPartsLatex,
+  formatScientificPartsUnicode,
+  formatScientificUnicode,
   solveEquation,
   validateExpression,
   type EvaluationResult,
+  type ScientificParts,
 } from './mathEngine';
 
 const math = create(all, {
@@ -95,14 +99,66 @@ function formatNumTex(num: number): string {
   return f;
 }
 
+function formatNumDisplay(num: number): string {
+  return formatScientificUnicode(formatNumericResult(num));
+}
+
 function wrapNegativeTex(num: number): string {
   const f = formatNumTex(num);
-  return num < 0 ? `\\left(${f}\\right)` : f;
+  return num < 0 || f.includes('\\times 10') ? `\\left(${f}\\right)` : f;
 }
 
 function wrapNegativeExpr(num: number): string {
-  const f = formatNumericResult(num);
-  return num < 0 ? `(${f})` : f;
+  const f = formatNumDisplay(num);
+  return num < 0 || f.includes('× 10') ? `(${f})` : f;
+}
+
+function buildSubstitutedDisplay(
+  node: MathNode,
+  scope: Record<string, number>,
+  scientificDisplay?: Record<string, ScientificParts>
+): { expr: string; latex: string } {
+  const placeholders: Array<{ key: string; parts: ScientificParts }> = [];
+
+  const cloned = node.transform((child, _path, parent) => {
+    if (child.type !== 'SymbolNode') return child;
+    const name = (child as unknown as { name: string }).name;
+    const isFnCall =
+      parent &&
+      parent.type === 'FunctionNode' &&
+      (parent as unknown as { fn: MathNode }).fn === child;
+    if (isFnCall || !(name in scope)) return child;
+
+    const sci = scientificDisplay?.[name];
+    if (sci && sci.exp !== 0) {
+      const key = `SCISLOT${placeholders.length}Z`;
+      placeholders.push({ key, parts: sci });
+      const sym = new math.SymbolNode(key);
+      const isNegative = sci.mantissa.trim().startsWith('-');
+      const needsParen =
+        isNegative ||
+        (parent &&
+          parent.type === 'OperatorNode' &&
+          (['^', '*'].includes((parent as unknown as { op: string }).op) ||
+            (parent as unknown as { fn: string }).fn === 'unaryMinus'));
+      return needsParen ? new math.ParenthesisNode(sym) : sym;
+    }
+
+    return makeConstNode(scope[name]);
+  });
+
+  let expr = formatScientificUnicode(nodeToCleanExpr(cloned));
+  let latex = safeExprToLatex(nodeToCleanExpr(cloned));
+
+  for (const { key, parts } of placeholders) {
+    const texRep = formatScientificPartsLatex(parts);
+    const exprRep = formatScientificPartsUnicode(parts);
+    latex = latex.replace(new RegExp(`\\\\mathit\\{${key}\\}`, 'g'), texRep);
+    latex = latex.replace(new RegExp(`\\b${key}\\b`, 'g'), texRep);
+    expr = expr.replace(new RegExp(`\\b${key}\\b`, 'g'), exprRep);
+  }
+
+  return { expr, latex };
 }
 
 function countVarOccurrences(node: MathNode, targetVar: string): number {
@@ -320,20 +376,22 @@ function buildDirectEvaluationSteps(
   rhsExpr: string,
   scope: Record<string, number>,
   angleUnit: AngleUnit,
-  finalResult: EvaluationResult
+  finalResult: EvaluationResult,
+  scientificDisplay?: Record<string, ScientificParts>
 ): SolutionStep[] {
   const steps: SolutionStep[] = [];
-  const prefixExpr = lhsVar ? `${lhsVar} = ` : '';
+  const prefixExpr = lhsVar ? `${formatVariableDisplay(lhsVar)} = ` : '';
   const prefixTex = lhsVar ? `${variableToLatex(lhsVar)} = ` : '';
 
-  const pushUniqueStep = (title: string, exprBody: string, note?: string) => {
-    const fullExpr = `${prefixExpr}${exprBody}`.trim();
+  const pushUniqueStep = (title: string, exprBody: string, note?: string, customLatex?: string) => {
+    const displayBody = formatScientificUnicode(exprBody);
+    const fullExpr = `${prefixExpr}${formatExpressionDisplay(displayBody)}`.trim();
     const last = steps[steps.length - 1];
     if (last && last.expression === fullExpr) return;
     steps.push({
       title,
       expression: fullExpr,
-      latex: `${prefixTex}${safeExprToLatex(exprBody)}`,
+      latex: `${prefixTex}${customLatex ?? safeExprToLatex(exprBody)}`,
       note,
     });
   };
@@ -350,7 +408,8 @@ function buildDirectEvaluationSteps(
     let working = substituteVariablesIntoNode(parsed, scope);
 
     if (hasVars) {
-      pushUniqueStep('Substitusi nilai variabel yang diketahui', nodeToCleanExpr(working));
+      const subDisplay = buildSubstitutedDisplay(parsed, scope, scientificDisplay);
+      pushUniqueStep('Substitusi nilai variabel yang diketahui', subDisplay.expr, undefined, subDisplay.latex);
     }
 
     for (let iter = 0; iter < 12; iter++) {
@@ -360,6 +419,15 @@ function buildDirectEvaluationSteps(
       if (!changed) break;
       working = next;
       const isFinal = findHighestPriorityCategory(working) === null;
+      if (isFinal && finalResult.ok) {
+        pushUniqueStep(
+          'Hasil akhir perhitungan',
+          finalResult.formatted,
+          undefined,
+          formatNumTex(finalResult.value ?? Number(finalResult.formatted))
+        );
+        break;
+      }
       pushUniqueStep(
         isFinal ? 'Hasil akhir perhitungan' : describeCategoryTitle(cat),
         nodeToCleanExpr(working)
@@ -371,7 +439,7 @@ function buildDirectEvaluationSteps(
   }
 
   if (finalResult.ok && steps.length > 0) {
-    const finalExpr = `${prefixExpr}${finalResult.formatted}`.trim();
+    const finalExpr = `${prefixExpr}${formatScientificUnicode(finalResult.formatted)}`.trim();
     const last = steps[steps.length - 1];
     if (last.expression !== finalExpr) {
       steps.push({
@@ -444,8 +512,8 @@ function nodeToPoly2(
         const p = nodeToPoly2(left, targetVar, scope, angleUnit);
         const q = nodeToPoly2(right, targetVar, scope, angleUnit);
         if (!p || !q) return null;
-        const degP = Math.abs(p.a) > 1e-12 ? 2 : Math.abs(p.b) > 1e-12 ? 1 : 0;
-        const degQ = Math.abs(q.a) > 1e-12 ? 2 : Math.abs(q.b) > 1e-12 ? 1 : 0;
+        const degP = Math.abs(p.a) > 1e-300 ? 2 : Math.abs(p.b) > 1e-300 ? 1 : 0;
+        const degQ = Math.abs(q.a) > 1e-300 ? 2 : Math.abs(q.b) > 1e-300 ? 1 : 0;
         if (degP + degQ > 2) return null;
         return {
           a: p.a * q.c + p.b * q.b + p.c * q.a,
@@ -457,7 +525,7 @@ function nodeToPoly2(
         if (countVarOccurrences(right, targetVar) !== 0) return null;
         const p = nodeToPoly2(left, targetVar, scope, angleUnit);
         const q = nodeToPoly2(right, targetVar, scope, angleUnit);
-        if (!p || !q || Math.abs(q.c) < 1e-15) return null;
+        if (!p || !q || Math.abs(q.c) < 1e-300) return null;
         return {
           a: p.a / q.c,
           b: p.b / q.c,
@@ -499,16 +567,17 @@ function formatPolyTerms(
   const texParts: string[] = [];
 
   const pushTerm = (coef: number, exprSuffix: string, texSuffix: string) => {
-    if (Math.abs(coef) <= 1e-12) return;
+    if (coef === 0 || Math.abs(coef) < 1e-300) return;
     const isNeg = coef < 0;
     const absVal = Math.abs(coef);
     const isOne = Math.abs(absVal - 1) <= 1e-12 && exprSuffix !== '';
-    const coefExpr = isOne ? '' : formatNumericResult(absVal);
+    const coefExpr = isOne ? '' : formatNumDisplay(absVal);
     const coefTex = isOne ? '' : formatNumTex(absVal);
     const sign = exprParts.length === 0 ? (isNeg ? '-' : '') : isNeg ? ' - ' : ' + ';
     const mulExpr = coefExpr && exprSuffix ? ' * ' : '';
+    const displayCoefTex = coefTex && coefTex.includes('\\times 10') && texSuffix ? `\\left(${coefTex}\\right)` : coefTex;
     exprParts.push(`${sign}${coefExpr}${mulExpr}${exprSuffix}`);
-    texParts.push(`${sign}${coefTex}${texSuffix}`);
+    texParts.push(`${sign}${displayCoefTex}${texSuffix}`);
   };
 
   pushTerm(a, `${varName}^2`, `${varTex}^{2}`);
@@ -543,7 +612,8 @@ function trySolvePoly2(
   targetVar: string,
   scope: Record<string, number>,
   angleUnit: AngleUnit,
-  preferredSeed?: number
+  preferredSeed?: number,
+  scientificDisplay?: Record<string, ScientificParts>
 ): SolveWithStepsResult | null {
   const lhsPoly = nodeToPoly2(lhsNode, targetVar, scope, angleUnit);
   const rhsPoly = nodeToPoly2(rhsNode, targetVar, scope, angleUnit);
@@ -553,7 +623,10 @@ function trySolvePoly2(
   const diffB = lhsPoly.b - rhsPoly.b;
   const diffC = lhsPoly.c - rhsPoly.c;
 
-  const scale = Math.max(1, Math.abs(diffA), Math.abs(diffB), Math.abs(diffC));
+  const scale = Math.max(Math.abs(diffA), Math.abs(diffB), Math.abs(diffC));
+  if (scale === 0) {
+    return null;
+  }
   const eps = 1e-12 * scale;
   const isZeroA = Math.abs(diffA) <= eps;
   const isZeroB = Math.abs(diffB) <= eps;
@@ -563,20 +636,33 @@ function trySolvePoly2(
   }
 
   const varTex = variableToLatex(targetVar);
-  const subLhs = simplifyConstantSubtrees(
-    substituteVariablesIntoNode(lhsNode, scope),
-    targetVar,
-    scope,
-    angleUnit
-  );
-  const subRhs = simplifyConstantSubtrees(
-    substituteVariablesIntoNode(rhsNode, scope),
-    targetVar,
-    scope,
-    angleUnit
-  );
+  const hasExplicitSci = Boolean(scientificDisplay && Object.keys(scientificDisplay).length > 0);
+  const subLhsDisp = hasExplicitSci
+    ? buildSubstitutedDisplay(lhsNode, scope, scientificDisplay)
+    : (() => {
+        const subLhs = simplifyConstantSubtrees(
+          substituteVariablesIntoNode(lhsNode, scope),
+          targetVar,
+          scope,
+          angleUnit
+        );
+        const expr = nodeToCleanExpr(subLhs);
+        return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr) };
+      })();
+  const subRhsDisp = hasExplicitSci
+    ? buildSubstitutedDisplay(rhsNode, scope, scientificDisplay)
+    : (() => {
+        const subRhs = simplifyConstantSubtrees(
+          substituteVariablesIntoNode(rhsNode, scope),
+          targetVar,
+          scope,
+          angleUnit
+        );
+        const expr = nodeToCleanExpr(subRhs);
+        return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr) };
+      })();
 
-  const subEqExpr = `${nodeToCleanExpr(subLhs)} = ${nodeToCleanExpr(subRhs)}`;
+  const subEqExpr = `${subLhsDisp.expr} = ${subRhsDisp.expr}`;
   const steps: SolutionStep[] = [
     {
       title: 'Persamaan awal',
@@ -588,7 +674,7 @@ function trySolvePoly2(
     steps.push({
       title: 'Substitusi nilai variabel yang diketahui',
       expression: formatExpressionDisplay(subEqExpr),
-      latex: `${safeExprToLatex(nodeToCleanExpr(subLhs))} = ${safeExprToLatex(nodeToCleanExpr(subRhs))}`,
+      latex: `${subLhsDisp.latex} = ${subRhsDisp.latex}`,
     });
   }
 
@@ -639,15 +725,16 @@ function trySolvePoly2(
   const quadStd = formatPolyTerms(A, B, C, targetVar);
   steps.push({
     title: 'Susun ke bentuk baku persamaan kuadrat (Ax² + Bx + C = 0)',
-    expression: `${quadStd.expr} = 0`,
+    expression: `${formatExpressionDisplay(quadStd.expr)} = 0`,
     latex: `${quadStd.latex} = 0`,
-    note: `Diperoleh koefisien A = ${formatNumericResult(A)}, B = ${formatNumericResult(B)}, C = ${formatNumericResult(C)}`,
+    note: `Diperoleh koefisien A = ${formatNumDisplay(A)}, B = ${formatNumDisplay(B)}, C = ${formatNumDisplay(C)}`,
   });
 
   const bSq = B * B;
   const fourAC = 4 * A * C;
   let D = bSq - fourAC;
-  if (Math.abs(D) <= 1e-12 * Math.max(1, bSq, Math.abs(fourAC))) {
+  const dScale = Math.max(bSq, Math.abs(fourAC));
+  if (dScale > 0 && Math.abs(D) <= 1e-12 * dScale) {
     D = 0;
   }
 
@@ -657,8 +744,8 @@ function trySolvePoly2(
       : `+ ${formatNumTex(Math.abs(fourAC))}`;
   const fourAcExpr =
     fourAC >= 0
-      ? `- ${formatNumericResult(fourAC)}`
-      : `+ ${formatNumericResult(Math.abs(fourAC))}`;
+      ? `- ${formatNumDisplay(fourAC)}`
+      : `+ ${formatNumDisplay(Math.abs(fourAC))}`;
 
   let discNote = 'Karena D > 0, terdapat dua akar real yang berbeda.';
   if (D < 0) {
@@ -669,7 +756,7 @@ function trySolvePoly2(
 
   steps.push({
     title: 'Hitung nilai diskriminan (D = B² − 4AC)',
-    expression: `D = ${wrapNegativeExpr(B)}^2 - 4 * ${wrapNegativeExpr(A)} * ${wrapNegativeExpr(C)} = ${formatNumericResult(bSq)} ${fourAcExpr} = ${formatNumericResult(D)}`,
+    expression: `D = ${wrapNegativeExpr(B)}^2 - 4 * ${wrapNegativeExpr(A)} * ${wrapNegativeExpr(C)} = ${formatNumDisplay(bSq)} ${fourAcExpr} = ${formatNumDisplay(D)}`,
     latex: `D = ${wrapNegativeTex(B)}^{2} - 4 \\cdot ${wrapNegativeTex(A)} \\cdot ${wrapNegativeTex(C)} = ${formatNumTex(bSq)} ${fourAcTex} = ${formatNumTex(D)}`,
     note: discNote,
   });
@@ -757,7 +844,8 @@ function trySolveSingleOccurrence(
   targetVar: string,
   scope: Record<string, number>,
   angleUnit: AngleUnit,
-  preferredSeed?: number
+  preferredSeed?: number,
+  scientificDisplay?: Record<string, ScientificParts>
 ): SolveWithStepsResult | null {
   const lhsCount = countVarOccurrences(lhsNode, targetVar);
   const rhsCount = countVarOccurrences(rhsNode, targetVar);
@@ -777,20 +865,33 @@ function trySolveSingleOccurrence(
   );
   let workingRhs = constEval.value;
 
-  const subLhs = simplifyConstantSubtrees(
-    substituteVariablesIntoNode(lhsNode, scope),
-    targetVar,
-    scope,
-    angleUnit
-  );
-  const subRhs = simplifyConstantSubtrees(
-    substituteVariablesIntoNode(rhsNode, scope),
-    targetVar,
-    scope,
-    angleUnit
-  );
+  const hasExplicitSci = Boolean(scientificDisplay && Object.keys(scientificDisplay).length > 0);
+  const subLhsDisp = hasExplicitSci
+    ? buildSubstitutedDisplay(lhsNode, scope, scientificDisplay)
+    : (() => {
+        const subLhs = simplifyConstantSubtrees(
+          substituteVariablesIntoNode(lhsNode, scope),
+          targetVar,
+          scope,
+          angleUnit
+        );
+        const expr = nodeToCleanExpr(subLhs);
+        return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr) };
+      })();
+  const subRhsDisp = hasExplicitSci
+    ? buildSubstitutedDisplay(rhsNode, scope, scientificDisplay)
+    : (() => {
+        const subRhs = simplifyConstantSubtrees(
+          substituteVariablesIntoNode(rhsNode, scope),
+          targetVar,
+          scope,
+          angleUnit
+        );
+        const expr = nodeToCleanExpr(subRhs);
+        return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr) };
+      })();
 
-  const subEqExpr = `${nodeToCleanExpr(subLhs)} = ${nodeToCleanExpr(subRhs)}`;
+  const subEqExpr = `${subLhsDisp.expr} = ${subRhsDisp.expr}`;
   const steps: SolutionStep[] = [
     {
       title: 'Persamaan awal',
@@ -802,15 +903,15 @@ function trySolveSingleOccurrence(
     steps.push({
       title: 'Substitusi nilai variabel yang diketahui',
       expression: formatExpressionDisplay(subEqExpr),
-      latex: `${safeExprToLatex(nodeToCleanExpr(subLhs))} = ${safeExprToLatex(nodeToCleanExpr(subRhs))}`,
+      latex: `${subLhsDisp.latex} = ${subRhsDisp.latex}`,
     });
   }
 
   const varTex = variableToLatex(targetVar);
   const pushStep = (title: string, lhs: MathNode, rhsNum: number, note?: string) => {
     const lhsExpr = nodeToCleanExpr(unwrapOuterParens(lhs));
-    const rhsExpr = formatNumericResult(rhsNum);
-    const fullDisplay = formatExpressionDisplay(`${lhsExpr} = ${rhsExpr}`);
+    const rhsExpr = formatNumDisplay(rhsNum);
+    const fullDisplay = formatExpressionDisplay(`${formatScientificUnicode(lhsExpr)} = ${rhsExpr}`);
     if (steps[steps.length - 1]?.expression === fullDisplay) return;
     steps.push({
       title,
@@ -899,13 +1000,13 @@ function trySolveSingleOccurrence(
           const constNode = leftHas ? right : left;
           const varNode = leftHas ? left : right;
           const cVal = evaluateExpression(nodeToCleanExpr(constNode), scope, angleUnit);
-          if (!cVal.ok || typeof cVal.value !== 'number' || Math.abs(cVal.value) < 1e-15) {
+          if (!cVal.ok || typeof cVal.value !== 'number' || Math.abs(cVal.value) < 1e-300) {
             return null;
           }
           workingLhs = varNode;
           workingRhs = workingRhs / cVal.value;
           pushStep(
-            `Bagi kedua ruas dengan ${formatNumericResult(cVal.value)}`,
+            `Bagi kedua ruas dengan ${formatNumDisplay(cVal.value)}`,
             workingLhs,
             workingRhs
           );
@@ -919,19 +1020,19 @@ function trySolveSingleOccurrence(
             workingLhs = left;
             workingRhs = workingRhs * cVal.value;
             pushStep(
-              `Kalikan kedua ruas dengan ${formatNumericResult(cVal.value)}`,
+              `Kalikan kedua ruas dengan ${formatNumDisplay(cVal.value)}`,
               workingLhs,
               workingRhs
             );
           } else {
             const cVal = evaluateExpression(nodeToCleanExpr(left), scope, angleUnit);
-            if (!cVal.ok || typeof cVal.value !== 'number' || Math.abs(workingRhs) < 1e-15) {
+            if (!cVal.ok || typeof cVal.value !== 'number' || Math.abs(workingRhs) < 1e-300) {
               return null;
             }
             workingLhs = right;
             workingRhs = cVal.value / workingRhs;
             pushStep(
-              `Tukar penyebut: ${nodeToCleanExpr(unwrapOuterParens(right))} = ${formatNumericResult(cVal.value)} / ${wrapNegativeExpr(workingRhs === 0 ? 1 : cVal.value / workingRhs)}`,
+              `Tukar penyebut: ${nodeToCleanExpr(unwrapOuterParens(right))} = ${formatNumDisplay(cVal.value)} / ${wrapNegativeExpr(workingRhs === 0 ? 1 : cVal.value / workingRhs)}`,
               workingLhs,
               workingRhs
             );
@@ -944,7 +1045,7 @@ function trySolveSingleOccurrence(
             const expEval = evaluateExpression(nodeToCleanExpr(right), scope, angleUnit);
             if (!expEval.ok || typeof expEval.value !== 'number') return null;
             const exp = expEval.value;
-            if (Math.abs(exp) < 1e-15) return null;
+            if (Math.abs(exp) < 1e-300) return null;
 
             if (Math.abs(exp - 2) < 1e-12) {
               if (workingRhs < 0) {
@@ -1165,7 +1266,8 @@ export function solveFormulaWithSteps(
   knownVariables: Record<string, number>,
   targetVar: string,
   angleUnit: AngleUnit = 'deg',
-  preferredSeed?: number
+  preferredSeed?: number,
+  scientificDisplay?: Record<string, ScientificParts>
 ): SolveWithStepsResult {
   const validation = validateExpression(rawExpression);
   if (!validation.valid) {
@@ -1180,7 +1282,8 @@ export function solveFormulaWithSteps(
       validation.normalized,
       knownVariables,
       angleUnit,
-      evalRes
+      evalRes,
+      scientificDisplay
     );
     return { ...evalRes, steps, solverMethod: 'direct' };
   }
@@ -1207,7 +1310,8 @@ export function solveFormulaWithSteps(
         rhsStr,
         knownVariables,
         angleUnit,
-        evalRes
+        evalRes,
+        scientificDisplay
       );
       return { ...evalRes, steps, solverMethod: 'direct' };
     }
@@ -1224,7 +1328,8 @@ export function solveFormulaWithSteps(
         lhsStr,
         knownVariables,
         angleUnit,
-        evalRes
+        evalRes,
+        scientificDisplay
       );
       return { ...evalRes, steps, solverMethod: 'direct' };
     }
@@ -1239,7 +1344,8 @@ export function solveFormulaWithSteps(
       targetVar,
       knownVariables,
       angleUnit,
-      preferredSeed
+      preferredSeed,
+      scientificDisplay
     );
     if (polyResult) {
       return polyResult;
@@ -1253,7 +1359,8 @@ export function solveFormulaWithSteps(
       targetVar,
       knownVariables,
       angleUnit,
-      preferredSeed
+      preferredSeed,
+      scientificDisplay
     );
     if (inverseResult) {
       return inverseResult;
@@ -1268,24 +1375,35 @@ export function solveFormulaWithSteps(
       preferredSeed
     );
 
-    const subLhs = simplifyConstantSubtrees(
-      substituteVariablesIntoNode(lhsNode, knownVariables),
-      targetVar,
-      knownVariables,
-      angleUnit
-    );
-    const subRhs = simplifyConstantSubtrees(
-      substituteVariablesIntoNode(rhsNode, knownVariables),
-      targetVar,
-      knownVariables,
-      angleUnit
-    );
-    const subLhsExpr = nodeToCleanExpr(subLhs);
-    const subRhsExpr = nodeToCleanExpr(subRhs);
+    const hasExplicitSci = Boolean(scientificDisplay && Object.keys(scientificDisplay).length > 0);
+    const subLhsDisp = hasExplicitSci
+      ? buildSubstitutedDisplay(lhsNode, knownVariables, scientificDisplay)
+      : (() => {
+          const subLhs = simplifyConstantSubtrees(
+            substituteVariablesIntoNode(lhsNode, knownVariables),
+            targetVar,
+            knownVariables,
+            angleUnit
+          );
+          const expr = nodeToCleanExpr(subLhs);
+          return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr) };
+        })();
+    const subRhsDisp = hasExplicitSci
+      ? buildSubstitutedDisplay(rhsNode, knownVariables, scientificDisplay)
+      : (() => {
+          const subRhs = simplifyConstantSubtrees(
+            substituteVariablesIntoNode(rhsNode, knownVariables),
+            targetVar,
+            knownVariables,
+            angleUnit
+          );
+          const expr = nodeToCleanExpr(subRhs);
+          return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr) };
+        })();
     const varTex = variableToLatex(targetVar);
 
     const varDisplay = formatVariableDisplay(targetVar);
-    const subEqExpr = `${subLhsExpr} = ${subRhsExpr}`;
+    const subEqExpr = `${subLhsDisp.expr} = ${subRhsDisp.expr}`;
     const steps: SolutionStep[] = [
       {
         title: 'Persamaan awal',
@@ -1297,13 +1415,13 @@ export function solveFormulaWithSteps(
       steps.push({
         title: 'Substitusi nilai variabel yang diketahui',
         expression: formatExpressionDisplay(subEqExpr),
-        latex: `${safeExprToLatex(subLhsExpr)} = ${safeExprToLatex(subRhsExpr)}`,
+        latex: `${subLhsDisp.latex} = ${subRhsDisp.latex}`,
       });
     }
     steps.push({
       title: `Bentuk fungsi nol f(${varDisplay}) = 0`,
-      expression: formatExpressionDisplay(`(${subLhsExpr}) - (${subRhsExpr}) = 0`),
-      latex: `\\left(${safeExprToLatex(subLhsExpr)}\\right) - \\left(${safeExprToLatex(subRhsExpr)}\\right) = 0`,
+      expression: formatExpressionDisplay(`(${subLhsDisp.expr}) - (${subRhsDisp.expr}) = 0`),
+      latex: `\\left(${subLhsDisp.latex}\\right) - \\left(${subRhsDisp.latex}\\right) = 0`,
       note: 'Diselesaikan secara numerik dengan metode Newton-Raphson & biseksi.',
     });
 
