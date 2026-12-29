@@ -10,6 +10,7 @@ import {
   Sigma,
   Code2,
   Pencil,
+  Brackets,
 } from 'lucide-react';
 import { useFirebase } from '../context/FirebaseContext';
 import {
@@ -24,6 +25,8 @@ import {
   expressionToLatex,
   formatExpressionDisplay,
   formatVariableDisplay,
+  hasChemicalNotationVariables,
+  isChemicalVariableIdentifier,
   latexToExpression,
   latexToUnit,
   unitToLatex,
@@ -157,6 +160,7 @@ export function FormulaEditorModal({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<'visual' | 'text'>('visual');
+  const [chemistryMode, setChemistryMode] = useState(false);
   const [latexValue, setLatexValue] = useState('');
   const [resultUnitLatex, setResultUnitLatex] = useState('');
   const [varUnitLatexMap, setVarUnitLatexMap] = useState<Record<string, string>>({});
@@ -166,6 +170,12 @@ export function FormulaEditorModal({
   const mathFieldRef = useRef<MathLiveFieldHandle | null>(null);
   const resultUnitFieldRef = useRef<MathLiveFieldHandle | null>(null);
   const activeMathFieldRef = useRef<MathLiveFieldHandle | null>(null);
+  const chemistryModeRef = useRef(false);
+
+  const updateChemistryMode = (next: boolean) => {
+    chemistryModeRef.current = next;
+    setChemistryMode(next);
+  };
 
   useEffect(() => {
     if (!isOpen) {
@@ -192,6 +202,7 @@ export function FormulaEditorModal({
       setCategoryId(editingFormula.categoryId);
       setExpression(editingFormula.expression);
       setLatexValue(expressionToLatex(editingFormula.expression));
+      updateChemistryMode(hasChemicalNotationVariables(editingFormula.expression));
       setDescription(editingFormula.description);
       setResultUnit(editingFormula.resultUnit);
       setResultUnitLatex(unitToLatex(editingFormula.resultUnit));
@@ -213,6 +224,7 @@ export function FormulaEditorModal({
       setCategoryId(defaultCategoryId || categories[0]?.id || '');
       setExpression(initialExpression);
       setLatexValue(expressionToLatex(initialExpression));
+      updateChemistryMode(hasChemicalNotationVariables(initialExpression));
       setDescription('');
       setResultUnit('');
       setResultUnitLatex('');
@@ -223,7 +235,10 @@ export function FormulaEditorModal({
     }
   }, [isOpen, editingFormula, initialExpression, defaultCategoryId, categories]);
 
-  const validation = useMemo(() => validateExpression(expression), [expression]);
+  const validation = useMemo(
+    () => validateExpression(expression, { chemistryMode }),
+    [expression, chemistryMode]
+  );
 
   // Combined variable buttons: detected in expression + registered manually by user
   const paletteVariables = useMemo(() => {
@@ -278,15 +293,23 @@ export function FormulaEditorModal({
         targetMeta && targetMeta.defaultValue.trim() !== '' && Number.isFinite(Number(targetMeta.defaultValue))
           ? Number(targetMeta.defaultValue)
           : undefined;
-      return solveEquation(expression, scope, target, angleUnit, seed);
+      return solveEquation(validation.normalized, scope, target, angleUnit, seed);
     }
 
-    return evaluateExpression(expression, scope, angleUnit);
-  }, [validation.valid, validation.isEquation, detectedVariables, activePreviewTarget, expression, angleUnit]);
+    return evaluateExpression(validation.normalized, scope, angleUnit);
+  }, [validation.valid, validation.isEquation, validation.normalized, detectedVariables, activePreviewTarget, angleUnit]);
 
   const handleMathLiveChange = (nextLatex: string) => {
     setLatexValue(nextLatex);
-    setExpression(latexToExpression(nextLatex));
+    setExpression(latexToExpression(nextLatex, { chemistryMode: chemistryModeRef.current }));
+  };
+
+  const handleToggleChemistryMode = () => {
+    const nextMode = !chemistryModeRef.current;
+    updateChemistryMode(nextMode);
+    if (editorMode === 'visual' && latexValue.trim() !== '') {
+      setExpression(latexToExpression(latexValue, { chemistryMode: nextMode }));
+    }
   };
 
   const handleToggleExpressionKeyboard = () => {
@@ -424,6 +447,10 @@ export function FormulaEditorModal({
       return;
     }
 
+    if (isChemicalVariableIdentifier(identifier) && !chemistryModeRef.current) {
+      updateChemistryMode(true);
+    }
+
     const labelClean = customVarLabel.trim() || formatVariableDisplay(identifier);
     setRegisteredVars((prev) => (prev.includes(identifier) ? prev : [...prev, identifier]));
     setVarConfigs((prev) => ({
@@ -471,7 +498,9 @@ export function FormulaEditorModal({
   };
 
   const handleConfirmRenameSymbol = (oldName: string) => {
-    const res = renameVariableInExpression(expression, oldName, editingSymbolDraft);
+    const res = renameVariableInExpression(expression, oldName, editingSymbolDraft, {
+      chemistryMode: chemistryModeRef.current,
+    });
     if (!res.ok || !res.expression || !res.newName) {
       setEditingSymbolError(res.error || 'Gagal mengganti simbol variabel.');
       return;
@@ -481,6 +510,10 @@ export function FormulaEditorModal({
     if (newName === oldName) {
       handleCancelRenameSymbol();
       return;
+    }
+
+    if (isChemicalVariableIdentifier(newName) && !chemistryModeRef.current) {
+      updateChemistryMode(true);
     }
 
     setExpression(res.expression);
@@ -733,6 +766,28 @@ export function FormulaEditorModal({
                     </button>
                   </div>
 
+                  <button
+                    type="button"
+                    aria-pressed={chemistryMode}
+                    onMouseDown={(e) => {
+                      if (editorMode === 'visual') e.preventDefault();
+                    }}
+                    onClick={handleToggleChemistryMode}
+                    title={
+                      chemistryMode
+                        ? 'Mode Simbol Khusus aktif: [...] dibaca sebagai satu variabel utuh (mis. [pH], [Ek], [H⁺]) dan ⁺/⁻ dianggap bagian simbol'
+                        : 'Aktifkan agar [...] dibaca sebagai satu variabel utuh (mis. [pH], [Ek], [H⁺]) dan ⁺/⁻ dianggap bagian simbol'
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                      chemistryMode
+                        ? 'border-teal-500 bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <Brackets className="w-3.5 h-3.5" />
+                    <span>Simbol Khusus</span>
+                  </button>
+
                   {editorMode === 'visual' && (
                     <button
                       type="button"
@@ -809,7 +864,15 @@ export function FormulaEditorModal({
               )}
 
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                Ketik rumus langsung dengan tanda <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">=</span> lalu rapikan variabel di bawah, atau sisipkan variabel dari panel bantu.
+                {chemistryMode ? (
+                  <>
+                    Mode <span className="font-semibold text-teal-700 dark:text-teal-300">Simbol Khusus</span> aktif: teks di dalam <span className="font-mono">[...]</span> dibaca sebagai satu variabel utuh (mis. <span className="font-mono">[pH]</span>, <span className="font-mono">[Ek]</span>, <span className="font-mono">[H⁺]</span>) dan <span className="font-mono">⁺/⁻</span> dianggap bagian simbol.
+                  </>
+                ) : (
+                  <>
+                    Ketik rumus langsung dengan tanda <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">=</span> lalu rapikan variabel di bawah, atau sisipkan variabel dari panel bantu. Semua tanda kurung <span className="font-mono">( ) [ ] &#123; &#125;</span> dianggap pengelompokan matematika.
+                  </>
+                )}
               </p>
             </div>
 

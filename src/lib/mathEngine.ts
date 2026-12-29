@@ -82,11 +82,15 @@ export function sanitizeVariableIdentifier(raw: string): string {
   return cleaned.slice(0, 40);
 }
 
+export interface ExpressionParseOptions {
+  chemistryMode?: boolean;
+}
+
 /**
- * Normalizes friendly unicode operators and chemical ion/concentration notation
+ * Normalizes friendly unicode operators (and chemical ion/concentration notation when `chemistryMode` is true)
  * into standard mathjs expression syntax.
  */
-export function normalizeExpression(raw: string): string {
+export function normalizeExpression(raw: string, options?: ExpressionParseOptions): string {
   const base = raw
     .replace(/×/g, '*')
     .replace(/÷/g, '/')
@@ -95,7 +99,7 @@ export function normalizeExpression(raw: string): string {
     .replace(/√\(/g, 'sqrt(')
     .replace(/√([0-9a-zA-Z_]+)/g, 'sqrt($1)')
     .trim();
-  return normalizeChemicalNotation(base);
+  return normalizeChemicalNotation(base, options?.chemistryMode ?? false);
 }
 
 export interface ExpressionValidationResult {
@@ -172,8 +176,11 @@ function splitEquationSides(normalized: string): {
   return { isEquation: true, lhs, rhs };
 }
 
-export function validateExpression(rawExpression: string): ExpressionValidationResult {
-  const normalized = normalizeExpression(rawExpression);
+export function validateExpression(
+  rawExpression: string,
+  options?: ExpressionParseOptions
+): ExpressionValidationResult {
+  const normalized = normalizeExpression(rawExpression, options);
   if (!normalized) {
     return {
       valid: false,
@@ -624,13 +631,14 @@ function escapeRegExp(text: string): string {
 export function renameVariableInExpression(
   rawExpression: string,
   oldName: string,
-  newRawName: string
+  newRawName: string,
+  options?: ExpressionParseOptions
 ): RenameVariableResult {
   const newName = sanitizeVariableIdentifier(newRawName);
   if (!newName) {
     return {
       ok: false,
-      error: 'Nama simbol variabel tidak valid (gunakan huruf, angka, atau notasi ion seperti [H^+]).',
+      error: 'Nama simbol variabel tidak valid (gunakan huruf, angka, atau simbol khusus seperti [Ek], [pH], [H^+]).',
     };
   }
   if (isReservedMathSymbol(newName)) {
@@ -643,7 +651,7 @@ export function renameVariableInExpression(
     return { ok: true, expression: rawExpression, newName };
   }
 
-  const currentValidation = validateExpression(rawExpression);
+  const currentValidation = validateExpression(rawExpression, options);
   if (!currentValidation.valid) {
     return {
       ok: false,

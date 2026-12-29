@@ -405,24 +405,49 @@ export function tryParseChemicalIdentifierInput(raw: string): string | null {
 }
 
 /**
- * Preprocesses plain-text chemical concentration brackets (`[H^+]`, `[H+]`, `[H⁺]`, `[SO4^{2-}]`)
- * and unbracketed ion charges (`H^+`, `OH^-`, `Ca^{2+}`, `H⁺`, `OH⁻`) into valid mathjs identifiers
- * while leaving ordinary math expressions (`[a + b]`, `[x^2]`, `x^+2`, `x^{-2}`) untouched.
+ * Returns true if an internal variable identifier uses chemical concentration/ion encoding
+ * (e.g. `conc_H_plus`, `conc_HA`, `OH_minus`).
  */
-export function normalizeChemicalNotation(raw: string): string {
+export function isChemicalVariableIdentifier(name: string): boolean {
+  return parseChemicalIdentifierMeta(name) !== null;
+}
+
+/**
+ * Returns true if an expression string contains any encoded chemical variable identifier.
+ */
+export function hasChemicalNotationVariables(rawExpression: string): boolean {
+  if (!rawExpression) return false;
+  const matches = rawExpression.match(
+    /\b(conc_[a-zA-Z][a-zA-Z0-9_]*|[a-zA-Z][a-zA-Z0-9_]*_\d*(?:plus|minus))\b/g
+  );
+  if (!matches) return false;
+  return matches.some((token) => parseChemicalIdentifierMeta(token) !== null);
+}
+
+/**
+ * Preprocesses plain-text expressions for bracket handling and (when `chemistryMode` is enabled)
+ * chemical concentration brackets (`[H^+]`, `[OH^-]`, `[HA]`) and ion charges (`H^+`, `OH⁻`).
+ * When `chemistryMode` is false (default), ALL `[...]` brackets strictly become parentheses `(...)`.
+ */
+export function normalizeChemicalNotation(raw: string, chemistryMode = false): string {
   if (!raw) return raw;
 
-  // 1. Convert bracketed species `[...]` when the interior is a chemical species (not a math expression).
-  //    Non-chemical grouping brackets like `[a + b]` or `[x^2]` become parentheses `(...)`.
   let out = raw;
   for (let i = 0; i < 6 && /\[[^[\]]+\]/.test(out); i++) {
     out = out.replace(/\[([^\[\]]+)\]/g, (_full, inner: string) => {
-      const chem = tryParseChemicalBracketLatex(inner);
-      return chem ?? `(${inner})`;
+      if (chemistryMode) {
+        const chem = tryParseChemicalBracketLatex(inner);
+        if (chem) return chem;
+      }
+      return `(${inner})`;
     });
   }
 
-  // 2. Convert unbracketed ion charges: H^+, H^{+}, OH^-, Ca^{2+}, H⁺, OH⁻
+  if (!chemistryMode) {
+    return out;
+  }
+
+  // Convert unbracketed ion charges only in Chemistry Notation mode: H^+, H^{+}, OH^-, Ca^{2+}, H⁺, OH⁻
   // Do NOT match `x^+2` or `x^+y` (thanks to `(?!\w)` when unbraced) or `x^{-2}` (sign before digits).
   out = out.replace(
     /(?<![a-zA-Z0-9_(])([a-zA-Z][a-zA-Z0-9_]*)(?:\^\{(\d*)([+\-−])\}|\^(\d*)([+\-−])(?![a-zA-Z0-9_])|([⁰¹²³⁴⁵⁶⁷⁸⁹]*)([⁺⁻]))/g,
@@ -1174,9 +1199,10 @@ interface ParsedToken {
   spaceBefore?: boolean;
 }
 
-function parseSideLatex(rawLatex: string): string {
+function parseSideLatex(rawLatex: string, chemistryMode = false): string {
   const c: Cursor = { src: rawLatex, pos: 0 };
   const tokens: ParsedToken[] = [];
+  const parseSub = (s: string) => parseSideLatex(s, chemistryMode);
 
   const pushToken = (tok: ParsedToken) => {
     const prev = tokens[tokens.length - 1];
@@ -1218,7 +1244,7 @@ function parseSideLatex(rawLatex: string): string {
     // Absolute value \left| ... \right|
     if (c.src.startsWith('\\left|', c.pos)) {
       const inner = readPipeGroupRaw(c) ?? '';
-      pushToken({ text: `abs(${parseSideLatex(inner)})`, kind: 'atom' });
+      pushToken({ text: `abs(${parseSub(inner)})`, kind: 'atom' });
       continue;
     }
 
@@ -1234,19 +1260,21 @@ function parseSideLatex(rawLatex: string): string {
       continue;
     }
 
-    // \left[ ... \right] or [...] — treat chemical species/concentrations as single variables
+    // \left[ ... \right] or [...] — chemical concentration ONLY when chemistryMode is enabled
     if (c.src.startsWith('\\left[', c.pos) || ch === '[') {
       const isLeftBracket = c.src.startsWith('\\left[', c.pos);
       const afterOpenPos = c.pos + (isLeftBracket ? 6 : 1);
-      const bracketInner = readSquareBracketGroupRaw(c);
-      if (bracketInner !== null) {
-        const chemIdent = tryParseChemicalBracketLatex(bracketInner);
-        if (chemIdent) {
-          pushToken({ text: chemIdent, kind: 'atom' });
-          continue;
+      if (chemistryMode) {
+        const bracketInner = readSquareBracketGroupRaw(c);
+        if (bracketInner !== null) {
+          const chemIdent = tryParseChemicalBracketLatex(bracketInner);
+          if (chemIdent) {
+            pushToken({ text: chemIdent, kind: 'atom' });
+            continue;
+          }
         }
       }
-      // Fallback: treat square brackets as normal grouping parentheses
+      // Treat square brackets as normal grouping parentheses
       c.pos = afterOpenPos;
       pushToken({ text: '(', kind: 'open' });
       continue;
@@ -1324,7 +1352,7 @@ function parseSideLatex(rawLatex: string): string {
     if (ch === '^') {
       const expRaw = readPowerGroup(c) ?? '';
       const prev = tokens[tokens.length - 1];
-      const ionCharge = parseIonChargeRaw(expRaw);
+      const ionCharge = chemistryMode ? parseIonChargeRaw(expRaw) : null;
       if (
         ionCharge &&
         prev &&
@@ -1363,7 +1391,7 @@ function parseSideLatex(rawLatex: string): string {
         continue;
       }
 
-      const expParsed = expRaw ? parseSideLatex(expRaw) : '';
+      const expParsed = expRaw ? parseSub(expRaw) : '';
       if (prev && prev.kind === 'atom' && !prev.text.startsWith('(')) {
         const needsParen = /[\s+\-*/]/.test(expParsed);
         prev.text = `${prev.text}^${needsParen ? `(${expParsed})` : expParsed}`;
@@ -1376,7 +1404,7 @@ function parseSideLatex(rawLatex: string): string {
     // Braced group {...} (e.g., {a+b}^{2})
     if (ch === '{') {
       const grp = readBracedGroup(c) ?? '';
-      const parsedGrp = parseSideLatex(grp);
+      const parsedGrp = parseSub(grp);
       if (parsedGrp) {
         const needsParen = /[\s+\-*/]/.test(parsedGrp);
         pushToken({ text: needsParen ? `(${parsedGrp})` : parsedGrp, kind: 'atom' });
@@ -1415,8 +1443,8 @@ function parseSideLatex(rawLatex: string): string {
       if (cmd === 'frac' || cmd === 'dfrac' || cmd === 'tfrac') {
         const numRaw = readLatexArg(c) ?? '';
         const denRaw = readLatexArg(c) ?? '';
-        const numParsed = parseSideLatex(numRaw);
-        const denParsed = parseSideLatex(denRaw);
+        const numParsed = parseSub(numRaw);
+        const denParsed = parseSub(denRaw);
         if (!numParsed || !denParsed) {
           pushToken({ text: `(${numParsed || ''} / ${denParsed || ''})`, kind: 'atom' });
           continue;
@@ -1430,9 +1458,9 @@ function parseSideLatex(rawLatex: string): string {
       if (cmd === 'sqrt') {
         const rootIdx = readBracketGroup(c);
         const radRaw = readLatexArg(c) ?? '';
-        const radParsed = parseSideLatex(radRaw);
+        const radParsed = parseSub(radRaw);
         if (rootIdx !== null && rootIdx.trim() !== '') {
-          const idxParsed = parseSideLatex(rootIdx);
+          const idxParsed = parseSub(rootIdx);
           if (idxParsed === '3') {
             pushToken({ text: `cbrt(${radParsed})`, kind: 'atom' });
           } else {
@@ -1467,12 +1495,12 @@ function parseSideLatex(rawLatex: string): string {
           const argRaw = readParenthesizedRaw(c) ?? readBracedGroup(c);
           const mappedFn = LATEX_FN_MAP[grp];
           if (argRaw !== null) {
-            const inner = parseSideLatex(argRaw);
+            const inner = parseSub(argRaw);
             const call = sub
-              ? `${mappedFn}(${inner}, ${parseSideLatex(sub)})`
+              ? `${mappedFn}(${inner}, ${parseSub(sub)})`
               : `${mappedFn}(${inner})`;
             if (pow) {
-              const p = parseSideLatex(pow);
+              const p = parseSub(pow);
               pushToken({ text: `(${call})^(${p})`, kind: 'atom' });
             } else {
               pushToken({ text: call, kind: 'atom' });
@@ -1504,16 +1532,28 @@ function parseSideLatex(rawLatex: string): string {
           if (braced !== null) argRaw = braced;
         }
 
-        let argExpr = argRaw !== null ? parseSideLatex(argRaw) : '';
+        let argExpr = argRaw !== null ? parseSub(argRaw) : '';
         if (argRaw === null) {
           skipSpaces(c);
           if (c.pos < c.src.length) {
             if (c.src[c.pos] === '[') {
               const bracketInner = readSquareBracketGroupRaw(c);
-              argExpr = bracketInner !== null ? parseSideLatex(`[${bracketInner}]`) : '';
+              if (bracketInner !== null) {
+                if (chemistryMode) {
+                  const parsedBracket = parseSub(`[${bracketInner}]`);
+                  argExpr =
+                    parsedBracket.startsWith('(') && parsedBracket.endsWith(')')
+                      ? parsedBracket.slice(1, -1)
+                      : parsedBracket;
+                } else {
+                  argExpr = parseSub(bracketInner);
+                }
+              } else {
+                argExpr = '';
+              }
             } else if (c.src[c.pos] === '\\') {
               const nextArgLatex = readLatexArg(c);
-              argExpr = nextArgLatex ? parseSideLatex(nextArgLatex) : '';
+              argExpr = nextArgLatex ? parseSub(nextArgLatex) : '';
             } else if (/[0-9.]/.test(c.src[c.pos])) {
               const start = c.pos;
               while (c.pos < c.src.length && /[0-9.]/.test(c.src[c.pos])) c.pos++;
@@ -1526,7 +1566,7 @@ function parseSideLatex(rawLatex: string): string {
           }
         }
 
-        const powTrim = pow ? parseSideLatex(pow) : '';
+        const powTrim = pow ? parseSub(pow) : '';
         if (powTrim === '-1' && (mappedFn === 'sin' || mappedFn === 'cos' || mappedFn === 'tan')) {
           pushToken({ text: `a${mappedFn}(${argExpr})`, kind: 'atom' });
           continue;
@@ -1534,7 +1574,7 @@ function parseSideLatex(rawLatex: string): string {
 
         let callText: string;
         if (mappedFn === 'log' && sub) {
-          const subExpr = parseSideLatex(sub);
+          const subExpr = parseSub(sub);
           callText = subExpr === '2' ? `log2(${argExpr})` : `log(${argExpr}, ${subExpr})`;
         } else {
           callText = `${mappedFn}(${argExpr})`;
@@ -1590,7 +1630,7 @@ function parseSideLatex(rawLatex: string): string {
         c.pos += matchedKeyword.length;
         const argRaw = readParenthesizedRaw(c);
         if (argRaw !== null) {
-          pushToken({ text: `${matchedKeyword}(${parseSideLatex(argRaw)})`, kind: 'atom' });
+          pushToken({ text: `${matchedKeyword}(${parseSub(argRaw)})`, kind: 'atom' });
         } else {
           pushToken({ text: matchedKeyword, kind: 'atom' });
         }
@@ -1668,10 +1708,15 @@ function parseSideLatex(rawLatex: string): string {
 
 /**
  * Converts a MathLive LaTeX expression or equation (`LHS = RHS`) into clean mathjs syntax.
+ * By default (`chemistryMode: false`), all brackets `() [] {}` are treated strictly as math grouping.
  */
-export function latexToExpression(rawLatex: string): string {
+export function latexToExpression(
+  rawLatex: string,
+  options?: { chemistryMode?: boolean }
+): string {
   const cleaned = rawLatex.trim();
   if (!cleaned) return '';
+  const chemistryMode = options?.chemistryMode ?? false;
 
   // Split top-level '='
   const sides: string[] = [];
@@ -1693,10 +1738,10 @@ export function latexToExpression(rawLatex: string): string {
   sides.push(cleaned.slice(lastSplit));
 
   if (sides.length > 1) {
-    return sides.map((s) => parseSideLatex(s)).join(' = ').trim();
+    return sides.map((s) => parseSideLatex(s, chemistryMode)).join(' = ').trim();
   }
 
-  return parseSideLatex(cleaned);
+  return parseSideLatex(cleaned, chemistryMode);
 }
 
 // ============================================================================
