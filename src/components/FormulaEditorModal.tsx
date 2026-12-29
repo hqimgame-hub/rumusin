@@ -9,11 +9,13 @@ import {
   Keyboard,
   Sigma,
   Code2,
+  Pencil,
 } from 'lucide-react';
 import { useFirebase } from '../context/FirebaseContext';
 import {
   evaluateExpression,
   isReservedMathSymbol,
+  renameVariableInExpression,
   sanitizeVariableIdentifier,
   solveEquation,
   validateExpression,
@@ -144,6 +146,9 @@ export function FormulaEditorModal({
   const [registeredVars, setRegisteredVars] = useState<string[]>([]);
   const [activeOpTab, setActiveOpTab] = useState<OpTab>('dasar');
   const [previewTargetVar, setPreviewTargetVar] = useState('');
+  const [editingSymbolName, setEditingSymbolName] = useState<string | null>(null);
+  const [editingSymbolDraft, setEditingSymbolDraft] = useState('');
+  const [editingSymbolError, setEditingSymbolError] = useState<string | null>(null);
 
   const [showNewCategory, setShowNewCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -174,6 +179,9 @@ export function FormulaEditorModal({
     setCustomVarError(null);
     setCustomVarName('');
     setCustomVarLabel('');
+    setEditingSymbolName(null);
+    setEditingSymbolDraft('');
+    setEditingSymbolError(null);
     setShowNewCategory(false);
     setNewCategoryName('');
     setEditorMode('visual');
@@ -450,6 +458,70 @@ export function FormulaEditorModal({
     }));
   };
 
+  const handleStartRenameSymbol = (varName: string) => {
+    setEditingSymbolName(varName);
+    setEditingSymbolDraft(formatVariableDisplay(varName));
+    setEditingSymbolError(null);
+  };
+
+  const handleCancelRenameSymbol = () => {
+    setEditingSymbolName(null);
+    setEditingSymbolDraft('');
+    setEditingSymbolError(null);
+  };
+
+  const handleConfirmRenameSymbol = (oldName: string) => {
+    const res = renameVariableInExpression(expression, oldName, editingSymbolDraft);
+    if (!res.ok || !res.expression || !res.newName) {
+      setEditingSymbolError(res.error || 'Gagal mengganti simbol variabel.');
+      return;
+    }
+
+    const newName = res.newName;
+    if (newName === oldName) {
+      handleCancelRenameSymbol();
+      return;
+    }
+
+    setExpression(res.expression);
+    setLatexValue(expressionToLatex(res.expression));
+
+    setVarConfigs((prev) => {
+      const existing = prev[oldName];
+      const oldDefaultLabel = formatVariableDisplay(oldName);
+      const shouldSyncLabel =
+        !existing?.label || existing.label === oldName || existing.label === oldDefaultLabel;
+      const next = { ...prev };
+      delete next[oldName];
+      next[newName] = {
+        name: newName,
+        label: shouldSyncLabel ? formatVariableDisplay(newName) : existing.label,
+        unit: existing?.unit ?? '',
+        defaultValue: existing?.defaultValue ?? '1',
+      };
+      return next;
+    });
+
+    setVarUnitLatexMap((prev) => {
+      if (!(oldName in prev)) return prev;
+      const next = { ...prev };
+      next[newName] = next[oldName];
+      delete next[oldName];
+      return next;
+    });
+
+    setRegisteredVars((prev) => {
+      const replaced = prev.map((name) => (name === oldName ? newName : name));
+      return Array.from(new Set(replaced));
+    });
+
+    if (previewTargetVar === oldName) {
+      setPreviewTargetVar(newName);
+    }
+
+    handleCancelRenameSymbol();
+  };
+
   const handleQuickCreateCategory = async () => {
     const trimmed = newCategoryName.trim();
     if (!trimmed) return;
@@ -619,113 +691,14 @@ export function FormulaEditorModal({
 
           {/* Interactive Formula Builder */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#07090E]/80 p-3.5 sm:p-4 space-y-4">
-            {/* Step 1: Insert Variables */}
-            <div className="space-y-2.5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-2">
-                <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                  1. Sisipkan Variabel
-                </span>
-                <span className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                  Klik variabel cepat atau buat nama variabel baru
-                </span>
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  maxLength={32}
-                  placeholder="Simbol variabel (mis. harga, m, r)"
-                  value={customVarName}
-                  onChange={(e) => setCustomVarName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddCustomVariable();
-                    }
-                  }}
-                  className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] font-mono text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
-                />
-                <input
-                  type="text"
-                  maxLength={60}
-                  placeholder="Label opsional (mis. Harga Beli)"
-                  value={customVarLabel}
-                  onChange={(e) => setCustomVarLabel(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddCustomVariable();
-                    }
-                  }}
-                  className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddCustomVariable}
-                  disabled={!customVarName.trim()}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-sm font-medium transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Sisipkan Variabel</span>
-                </button>
-              </div>
-
-              {customVarError && (
-                <p className="text-sm text-rose-600 dark:text-rose-400">{customVarError}</p>
-              )}
-
-              {/* Variable Palette (Active/Registered + Common Presets) */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                {paletteVariables.length > 0 && (
-                  <>
-                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 mr-1">
-                      Dipakai:
-                    </span>
-                    {paletteVariables.map((v) => (
-                      <button
-                        key={`used-${v}`}
-                        type="button"
-                        onMouseDown={(e) => {
-                          if (editorMode === 'visual') e.preventDefault();
-                        }}
-                        onClick={() => handleInsertVariable(v)}
-                        title={`Sisipkan kembali variabel ${formatVariableDisplay(v)}`}
-                        className="px-3 py-1.5 rounded-md border border-sky-500/40 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 font-mono text-sm font-semibold text-sky-700 dark:text-sky-300 transition-colors cursor-pointer"
-                      >
-                        {formatVariableDisplay(v)}
-                      </button>
-                    ))}
-                  </>
-                )}
-
-                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 ml-1 mr-1">
-                  Cepat:
-                </span>
-                {QUICK_VARIABLE_PRESETS.filter((p) => !paletteVariables.includes(p)).map((preset) => (
-                  <button
-                    key={`preset-${preset}`}
-                    type="button"
-                    onMouseDown={(e) => {
-                      if (editorMode === 'visual') e.preventDefault();
-                    }}
-                    onClick={() => handleInsertVariable(preset)}
-                    title={`Sisipkan variabel ${preset}`}
-                    className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-sm text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
-                  >
-                    {preset}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Expression Input Box */}
+            {/* Expression Input Box (Primary) */}
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label
                   htmlFor="formula-expression-input"
                   className="text-sm font-semibold text-slate-800 dark:text-slate-200"
                 >
-                  2. Susun Ekspresi Matematika
+                  Ekspresi Matematika
                 </label>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -836,15 +809,15 @@ export function FormulaEditorModal({
               )}
 
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                Tulis persamaan lengkap dengan tanda <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">=</span> (misal <span className="font-mono">F = m · a</span>) agar rumus dapat digunakan untuk mencari variabel mana saja.
+                Ketik rumus langsung dengan tanda <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">=</span> lalu rapikan variabel di bawah, atau sisipkan variabel dari panel bantu.
               </p>
             </div>
 
-            {/* Step 3: Mathematical Operations Keypad */}
-            <div className="space-y-2.5">
+            {/* Mathematical Operations Keypad */}
+            <div className="space-y-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                  3. Operasional Matematis
+                  Operasional Matematis
                 </span>
 
                 <div
@@ -913,6 +886,105 @@ export function FormulaEditorModal({
               </div>
             </div>
 
+            {/* Optional Variable Helper */}
+            <div className="space-y-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-2">
+                <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                  Sisipkan Variabel (Opsional)
+                </span>
+                <span className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                  Buat variabel baru atau klik cepat untuk disisipkan ke rumus
+                </span>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  maxLength={32}
+                  placeholder="Simbol variabel (mis. harga, m, r)"
+                  value={customVarName}
+                  onChange={(e) => setCustomVarName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddCustomVariable();
+                    }
+                  }}
+                  className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] font-mono text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+                <input
+                  type="text"
+                  maxLength={60}
+                  placeholder="Label opsional (mis. Harga Beli)"
+                  value={customVarLabel}
+                  onChange={(e) => setCustomVarLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddCustomVariable();
+                    }
+                  }}
+                  className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCustomVariable}
+                  disabled={!customVarName.trim()}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-sm font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Sisipkan Variabel</span>
+                </button>
+              </div>
+
+              {customVarError && (
+                <p className="text-sm text-rose-600 dark:text-rose-400">{customVarError}</p>
+              )}
+
+              {/* Variable Palette (Active/Registered + Common Presets) */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {paletteVariables.length > 0 && (
+                  <>
+                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 mr-1">
+                      Dipakai:
+                    </span>
+                    {paletteVariables.map((v) => (
+                      <button
+                        key={`used-${v}`}
+                        type="button"
+                        onMouseDown={(e) => {
+                          if (editorMode === 'visual') e.preventDefault();
+                        }}
+                        onClick={() => handleInsertVariable(v)}
+                        title={`Sisipkan kembali variabel ${formatVariableDisplay(v)}`}
+                        className="px-3 py-1.5 rounded-md border border-sky-500/40 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 font-mono text-sm font-semibold text-sky-700 dark:text-sky-300 transition-colors cursor-pointer"
+                      >
+                        {formatVariableDisplay(v)}
+                      </button>
+                    ))}
+                  </>
+                )}
+
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 ml-1 mr-1">
+                  Cepat:
+                </span>
+                {QUICK_VARIABLE_PRESETS.filter((p) => !paletteVariables.includes(p)).map((preset) => (
+                  <button
+                    key={`preset-${preset}`}
+                    type="button"
+                    onMouseDown={(e) => {
+                      if (editorMode === 'visual') e.preventDefault();
+                    }}
+                    onClick={() => handleInsertVariable(preset)}
+                    title={`Sisipkan variabel ${preset}`}
+                    className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-sm text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Live Syntax Validation */}
             {expression.trim() !== '' && (
               <div className="flex items-center gap-2 text-sm pt-2 border-t border-slate-200 dark:border-slate-800">
@@ -939,63 +1011,138 @@ export function FormulaEditorModal({
                   Konfigurasi Variabel Terdeteksi
                 </h3>
                 <span className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                  Label, satuan, dan nilai awal untuk uji cepat
+                  Klik simbol untuk mengganti nama, lalu atur label, satuan, dan default
                 </span>
               </div>
 
               <div className="border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-200 dark:divide-slate-800 overflow-hidden">
-                {detectedVariables.map((v) => (
-                  <div
-                    key={v.name}
-                    className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 p-3 bg-slate-50/70 dark:bg-[#07090E]/70 items-center"
-                  >
+                {detectedVariables.map((v) => {
+                  const isRenaming = editingSymbolName === v.name;
+                  return (
                     <div
-                      className="col-span-1 sm:col-span-2 font-mono text-sm font-semibold text-sky-600 dark:text-sky-400 truncate"
-                      title={formatVariableDisplay(v.name)}
+                      key={v.name}
+                      className="p-3 bg-slate-50/70 dark:bg-[#07090E]/70 space-y-2"
                     >
-                      {formatVariableDisplay(v.name)}
+                      <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-center">
+                        {isRenaming ? (
+                          <div className="col-span-2 sm:col-span-12 flex flex-wrap items-center gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">
+                              Ganti <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{formatVariableDisplay(v.name)}</span> →
+                            </span>
+                            <input
+                              type="text"
+                              autoFocus
+                              maxLength={32}
+                              value={editingSymbolDraft}
+                              onChange={(e) => {
+                                setEditingSymbolDraft(e.target.value);
+                                if (editingSymbolError) setEditingSymbolError(null);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleConfirmRenameSymbol(v.name);
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  handleCancelRenameSymbol();
+                                }
+                              }}
+                              placeholder="Simbol baru (mis. massa, v_0, [H^+])"
+                              aria-label={`Simbol baru untuk ${formatVariableDisplay(v.name)}`}
+                              className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded border border-sky-500 bg-white dark:bg-[#0F141F] font-mono text-sm font-semibold text-sky-700 dark:text-sky-300 focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmRenameSymbol(v.name)}
+                              title="Simpan simbol baru"
+                              aria-label="Simpan simbol baru"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-sky-600 hover:bg-sky-700 text-white text-xs font-medium shrink-0 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Terapkan</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleCancelRenameSymbol}
+                              title="Batal ganti simbol"
+                              aria-label="Batal ganti simbol"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200 text-xs font-medium shrink-0 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>Batal</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="col-span-1 sm:col-span-2 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => handleStartRenameSymbol(v.name)}
+                              disabled={!validation.valid}
+                              title={
+                                validation.valid
+                                  ? `Klik untuk mengganti simbol "${formatVariableDisplay(v.name)}"`
+                                  : 'Perbaiki sintaks rumus terlebih dahulu untuk mengganti simbol'
+                              }
+                              className="group inline-flex max-w-full items-center gap-1.5 px-1.5 py-1 -ml-1.5 rounded hover:bg-sky-50 dark:hover:bg-sky-950/40 disabled:opacity-60 font-mono text-sm font-semibold text-sky-600 dark:text-sky-400 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                            >
+                              <span className="truncate">{formatVariableDisplay(v.name)}</span>
+                              <Pencil className="w-3 h-3 shrink-0 opacity-50 group-hover:opacity-100 transition-opacity" />
+                            </button>
+                          </div>
+                        )}
+                        {isRenaming && (
+                          <div className="hidden sm:block sm:col-span-2 font-mono text-sm font-semibold text-sky-600 dark:text-sky-400 truncate">
+                            {formatVariableDisplay(v.name)}
+                          </div>
+                        )}
+                        <div className="col-span-1 sm:col-span-3 sm:order-4">
+                          <input
+                            type="number"
+                            step="any"
+                            placeholder="Default"
+                            value={v.defaultValue}
+                            onChange={(e) =>
+                              handleVariableChange(v.name, 'defaultValue', e.target.value)
+                            }
+                            className="w-full px-3 py-2 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] font-mono text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                          />
+                        </div>
+                        <div className="col-span-1 sm:col-span-4 sm:order-2">
+                          <input
+                            type="text"
+                            maxLength={80}
+                            placeholder="Label (mis. Massa)"
+                            value={v.label}
+                            onChange={(e) => handleVariableChange(v.name, 'label', e.target.value)}
+                            className="w-full px-3 py-2 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                          />
+                        </div>
+                        <div className="col-span-1 sm:col-span-3 sm:order-3">
+                          <MathLiveField
+                            size="compact"
+                            ariaLabel={`Satuan variabel ${formatVariableDisplay(v.name)}`}
+                            placeholder="Satuan (m/s²)"
+                            value={varUnitLatexMap[v.name] ?? unitToLatex(v.unit)}
+                            onChange={(nextLatex) => {
+                              setVarUnitLatexMap((prev) => ({ ...prev, [v.name]: nextLatex }));
+                              const converted = latexToUnit(nextLatex).slice(0, 24);
+                              handleVariableChange(v.name, 'unit', converted);
+                            }}
+                            onFocusField={(handle) => {
+                              activeMathFieldRef.current = handle;
+                            }}
+                            onKeyboardVisibilityChange={setKeyboardOpen}
+                          />
+                        </div>
+                      </div>
+                      {isRenaming && editingSymbolError && (
+                        <p className="text-xs text-rose-600 dark:text-rose-400">
+                          {editingSymbolError}
+                        </p>
+                      )}
                     </div>
-                    <div className="col-span-1 sm:col-span-3 sm:order-4">
-                      <input
-                        type="number"
-                        step="any"
-                        placeholder="Default"
-                        value={v.defaultValue}
-                        onChange={(e) =>
-                          handleVariableChange(v.name, 'defaultValue', e.target.value)
-                        }
-                        className="w-full px-3 py-2 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] font-mono text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
-                      />
-                    </div>
-                    <div className="col-span-1 sm:col-span-4 sm:order-2">
-                      <input
-                        type="text"
-                        maxLength={80}
-                        placeholder="Label (mis. Massa)"
-                        value={v.label}
-                        onChange={(e) => handleVariableChange(v.name, 'label', e.target.value)}
-                        className="w-full px-3 py-2 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
-                      />
-                    </div>
-                    <div className="col-span-1 sm:col-span-3 sm:order-3">
-                      <MathLiveField
-                        size="compact"
-                        ariaLabel={`Satuan variabel ${formatVariableDisplay(v.name)}`}
-                        placeholder="Satuan (m/s²)"
-                        value={varUnitLatexMap[v.name] ?? unitToLatex(v.unit)}
-                        onChange={(nextLatex) => {
-                          setVarUnitLatexMap((prev) => ({ ...prev, [v.name]: nextLatex }));
-                          const converted = latexToUnit(nextLatex).slice(0, 24);
-                          handleVariableChange(v.name, 'unit', converted);
-                        }}
-                        onFocusField={(handle) => {
-                          activeMathFieldRef.current = handle;
-                        }}
-                        onKeyboardVisibilityChange={setKeyboardOpen}
-                      />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

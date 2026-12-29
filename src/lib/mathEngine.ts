@@ -606,6 +606,106 @@ export function solveEquation(
   }
 }
 
+export interface RenameVariableResult {
+  ok: boolean;
+  expression?: string;
+  newName?: string;
+  error?: string;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Safely renames a variable identifier inside a normalized/raw formula expression
+ * without touching function names, reserved constants, or substrings inside other identifiers.
+ */
+export function renameVariableInExpression(
+  rawExpression: string,
+  oldName: string,
+  newRawName: string
+): RenameVariableResult {
+  const newName = sanitizeVariableIdentifier(newRawName);
+  if (!newName) {
+    return {
+      ok: false,
+      error: 'Nama simbol variabel tidak valid (gunakan huruf, angka, atau notasi ion seperti [H^+]).',
+    };
+  }
+  if (isReservedMathSymbol(newName)) {
+    return {
+      ok: false,
+      error: `"${newName}" sudah dipakai fungsi atau konstanta bawaan.`,
+    };
+  }
+  if (newName === oldName) {
+    return { ok: true, expression: rawExpression, newName };
+  }
+
+  const currentValidation = validateExpression(rawExpression);
+  if (!currentValidation.valid) {
+    return {
+      ok: false,
+      error: 'Perbaiki sintaks rumus terlebih dahulu sebelum mengganti simbol variabel.',
+    };
+  }
+  if (!currentValidation.variables.includes(oldName)) {
+    return {
+      ok: false,
+      error: `Variabel "${oldName}" tidak ditemukan di dalam rumus.`,
+    };
+  }
+  if (currentValidation.variables.includes(newName)) {
+    return {
+      ok: false,
+      error: `Simbol "${newName}" sudah digunakan di rumus ini.`,
+    };
+  }
+
+  const source = currentValidation.normalized;
+  const pattern = new RegExp(`(?<![a-zA-Z0-9_])${escapeRegExp(oldName)}(?![a-zA-Z0-9_])(?!\\s*\\()`, 'g');
+  const nextExpr = source.replace(pattern, newName);
+
+  const nextValidation = validateExpression(nextExpr);
+  if (
+    !nextValidation.valid ||
+    nextValidation.variables.includes(oldName) ||
+    !nextValidation.variables.includes(newName)
+  ) {
+    // Fallback to AST-based rename when boundary replacement encounters an unusual syntax form
+    const transformSide = (side: string): string => {
+      const parsed = math.parse(side);
+      const transformed = parsed.transform((node, _path, parent) => {
+        if (
+          node.type === 'SymbolNode' &&
+          (node as unknown as { name: string }).name === oldName &&
+          !(parent && parent.type === 'FunctionNode' && (parent as unknown as { fn: MathNode }).fn === node)
+        ) {
+          return new math.SymbolNode(newName);
+        }
+        return node;
+      });
+      return transformed.toString();
+    };
+
+    const astExpr = currentValidation.isEquation
+      ? `${transformSide(currentValidation.lhs!)} = ${transformSide(currentValidation.rhs!)}`
+      : transformSide(currentValidation.rhs!);
+
+    const astCheck = validateExpression(astExpr);
+    if (!astCheck.valid) {
+      return {
+        ok: false,
+        error: astCheck.error || 'Gagal mengganti simbol variabel di dalam rumus.',
+      };
+    }
+    return { ok: true, expression: astCheck.normalized, newName };
+  }
+
+  return { ok: true, expression: nextExpr, newName };
+}
+
 export const SYNTAX_SNIPPETS = [
   { label: 'sin(x)', insert: 'sin()', cursorOffset: 1, hint: 'Sinus' },
   { label: 'cos(x)', insert: 'cos()', cursorOffset: 1, hint: 'Kosinus' },
