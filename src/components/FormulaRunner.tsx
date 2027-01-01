@@ -15,6 +15,7 @@ import {
   formatScientificUnicode,
   parseScientificInput,
   validateExpression,
+  type NotationMode,
   type ScientificParts,
 } from '../lib/mathEngine';
 import { formatExpressionDisplay, formatVariableDisplay } from '../lib/latexMathBridge';
@@ -51,6 +52,23 @@ export function FormulaRunner({
   const [copied, setCopied] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [showSteps, setShowSteps] = useState(false);
+  const [notationMode, setNotationMode] = useState<NotationMode>(() => {
+    try {
+      const saved = localStorage.getItem('rumusin_notation_mode');
+      return saved === 'scientific' ? 'scientific' : 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
+
+  const handleSetNotationMode = (mode: NotationMode) => {
+    setNotationMode(mode);
+    try {
+      localStorage.setItem('rumusin_notation_mode', mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const categoryName =
     categories.find((c) => c.id === formula.categoryId)?.name ?? 'Tanpa Kategori';
@@ -168,7 +186,8 @@ export function FormulaRunner({
       activeTargetVar,
       angleUnit,
       preferredSeed,
-      scientificDisplay
+      scientificDisplay,
+      notationMode
     );
   }, [
     inputFields,
@@ -177,6 +196,7 @@ export function FormulaRunner({
     targetField,
     formula.expression,
     angleUnit,
+    notationMode,
   ]);
 
   const handleSelectTargetVar = (nextTarget: string) => {
@@ -452,6 +472,44 @@ export function FormulaRunner({
         {!evaluation.ok && evaluation.error && (
           <p className="text-sm text-amber-600 dark:text-amber-400">{evaluation.error}</p>
         )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            Format hasil & langkah
+          </span>
+          <div
+            className="inline-flex p-0.5 rounded-lg bg-slate-100 dark:bg-[#07090E] border border-slate-200 dark:border-slate-800"
+            role="radiogroup"
+            aria-label="Format notasi hasil dan langkah"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={notationMode === 'auto'}
+              onClick={() => handleSetNotationMode('auto')}
+              className={`min-h-[32px] px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                notationMode === 'auto'
+                  ? 'bg-white dark:bg-[#161E2E] text-sky-600 dark:text-sky-400 shadow-xs border border-sky-500/30'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 border border-transparent'
+              }`}
+            >
+              Otomatis
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={notationMode === 'scientific'}
+              onClick={() => handleSetNotationMode('scientific')}
+              className={`min-h-[32px] px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                notationMode === 'scientific'
+                  ? 'bg-white dark:bg-[#161E2E] text-sky-600 dark:text-sky-400 shadow-xs border border-sky-500/30'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 border border-transparent'
+              }`}
+            >
+              Baku (×10ⁿ)
+            </button>
+          </div>
+        </div>
 
         <div className="flex items-center gap-2.5">
           <button

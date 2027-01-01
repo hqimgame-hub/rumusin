@@ -13,9 +13,12 @@ import {
   formatScientificPartsLatex,
   formatScientificPartsUnicode,
   formatScientificUnicode,
+  normalizeToBakuParts,
   solveEquation,
+  toUnicodeSuperscript,
   validateExpression,
   type EvaluationResult,
+  type NotationMode,
   type ScientificParts,
 } from './mathEngine';
 
@@ -82,16 +85,16 @@ function nodeToCleanExpr(node: MathNode): string {
     .trim();
 }
 
-function safeExprToLatex(expr: string): string {
+function safeExprToLatex(expr: string, mode: NotationMode = 'auto'): string {
   try {
-    return expressionToLatex(expr);
+    return expressionToLatex(expr, { notationMode: mode });
   } catch {
     return expr;
   }
 }
 
-function formatNumTex(num: number): string {
-  const f = formatNumericResult(num);
+function formatNumTex(num: number, mode: NotationMode = 'auto'): string {
+  const f = formatNumericResult(num, mode);
   if (f.includes('e')) {
     const [mantissa, exp] = f.split('e');
     return `${mantissa} \\times 10^{${exp}}`;
@@ -99,26 +102,381 @@ function formatNumTex(num: number): string {
   return f;
 }
 
-function formatNumDisplay(num: number): string {
-  return formatScientificUnicode(formatNumericResult(num));
+function formatNumDisplay(num: number, mode: NotationMode = 'auto'): string {
+  return formatScientificUnicode(formatNumericResult(num, mode));
 }
 
-function wrapNegativeTex(num: number): string {
-  const f = formatNumTex(num);
+function wrapNegativeTex(num: number, mode: NotationMode = 'auto'): string {
+  const f = formatNumTex(num, mode);
   return num < 0 || f.includes('\\times 10') ? `\\left(${f}\\right)` : f;
 }
 
-function wrapNegativeExpr(num: number): string {
-  const f = formatNumDisplay(num);
+function wrapNegativeExpr(num: number, mode: NotationMode = 'auto'): string {
+  const f = formatNumDisplay(num, mode);
   return num < 0 || f.includes('× 10') ? `(${f})` : f;
+}
+
+// ============================================================================
+// Baku Praktis Scientific Notation Algebraic Helpers (Opsi 1 & 2)
+// ============================================================================
+
+interface SciVal {
+  m: number;
+  e: number;
+}
+
+function cleanSciFloat(num: number): number {
+  if (!Number.isFinite(num) || num === 0 || Math.abs(num) < 1e-300) return 0;
+  return Number(num.toPrecision(10));
+}
+
+function toBakuSci(num: number): SciVal {
+  if (!Number.isFinite(num) || num === 0 || Math.abs(num) < 1e-300) {
+    return { m: 0, e: 0 };
+  }
+  const expStr = Number(num.toPrecision(10)).toExponential();
+  const match = expStr.match(/^(-?\d+(?:\.\d+)?)[eE]([+-]?\d+)$/);
+  if (!match) return { m: cleanSciFloat(num), e: 0 };
+  return { m: Number(match[1]), e: Number(match[2]) };
+}
+
+function normalizeSci(m: number, e: number): { m: number; e: number; changed: boolean } {
+  const cm = cleanSciFloat(m);
+  if (cm === 0) return { m: 0, e: 0, changed: e !== 0 };
+  const abs = Math.abs(cm);
+  if (abs >= 1 && abs < 10) {
+    return { m: cm, e, changed: false };
+  }
+  const shifted = toBakuSci(cm);
+  return { m: shifted.m, e: e + shifted.e, changed: true };
+}
+
+function formatSciPairTex(m: number, e: number, forcePower = false): string {
+  const cm = cleanSciFloat(m);
+  if (cm === 0) return '0';
+  if (!forcePower && e === 0) return String(cm);
+  return `${cm} \\times 10^{${e}}`;
+}
+
+function formatSciPairExpr(m: number, e: number, forcePower = false): string {
+  const cm = cleanSciFloat(m);
+  if (cm === 0) return '0';
+  if (!forcePower && e === 0) return String(cm);
+  return `${cm} × 10${toUnicodeSuperscript(e)}`;
+}
+
+function wrapSciPairTex(m: number, e: number, forcePower = false): string {
+  const tex = formatSciPairTex(m, e, forcePower);
+  return m < 0 || tex.includes('\\times 10') ? `\\left(${tex}\\right)` : tex;
+}
+
+function wrapSciPairExpr(m: number, e: number, forcePower = false): string {
+  const expr = formatSciPairExpr(m, e, forcePower);
+  return m < 0 || expr.includes('× 10') ? `(${expr})` : expr;
+}
+
+function formatExpOpTex(e1: number, op: '+' | '-', e2: number): string {
+  if (op === '+') {
+    return e2 < 0 ? `${e1} - ${Math.abs(e2)}` : `${e1} + ${e2}`;
+  }
+  return e2 < 0 ? `${e1} - \\left(${e2}\\right)` : `${e1} - ${e2}`;
+}
+
+function formatExpOpExpr(e1: number, op: '+' | '-', e2: number): string {
+  if (op === '+') {
+    return e2 < 0 ? `${e1} - ${Math.abs(e2)}` : `${e1} + ${e2}`;
+  }
+  return e2 < 0 ? `${e1} - (${e2})` : `${e1} - ${e2}`;
+}
+
+interface SciBreakdown {
+  title: string;
+  expr: string;
+  latex: string;
+  value: number;
+  note?: string;
+}
+
+function describeSciPower(base: number, exp: number): SciBreakdown | null {
+  if (!Number.isFinite(base) || !Number.isFinite(exp) || !Number.isInteger(exp)) return null;
+  if (base === 0 || Math.abs(exp) > 20 || exp === 1 || exp === 0) return null;
+  const sb = toBakuSci(base);
+  if (sb.e === 0) return null;
+
+  const rawM = cleanSciFloat(Math.pow(sb.m, exp));
+  const rawE = sb.e * exp;
+  if (!Number.isFinite(rawM)) return null;
+  const norm = normalizeSci(rawM, rawE);
+  const value = Number(`${norm.m}e${norm.e}`);
+  if (!Number.isFinite(value)) return null;
+
+  const lhsTex = `{\\left(${formatSciPairTex(sb.m, sb.e)}\\right)}^{${exp}}`;
+  const lhsExpr = `(${formatSciPairExpr(sb.m, sb.e)})^${exp}`;
+  const midTex = `${wrapNegativeTex(sb.m, 'auto')}^{${exp}} \\times 10^{${sb.e} \\cdot ${exp < 0 ? `\\left(${exp}\\right)` : exp}}`;
+  const midExpr = `${wrapNegativeExpr(sb.m, 'auto')}^${exp} × 10${toUnicodeSuperscript(`${sb.e}·${exp}`)}`;
+  const rawTex = formatSciPairTex(rawM, rawE, true);
+  const rawExpr = formatSciPairExpr(rawM, rawE, true);
+  const finalTex = formatSciPairTex(norm.m, norm.e);
+  const finalExpr = formatSciPairExpr(norm.m, norm.e);
+
+  const normSuffixTex = norm.changed ? ` = ${rawTex} = ${finalTex}` : ` = ${finalTex}`;
+  const normSuffixExpr = norm.changed ? ` = ${rawExpr} = ${finalExpr}` : ` = ${finalExpr}`;
+
+  return {
+    title: 'Hitung perpangkatan notasi ilmiah',
+    expr: `${lhsExpr} = ${midExpr}${normSuffixExpr}`,
+    latex: `${lhsTex} = ${midTex}${normSuffixTex}`,
+    value,
+    note: norm.changed
+      ? `Disesuaikan ke bentuk baku (1 ≤ |a| < 10): ${rawExpr} = ${finalExpr}.`
+      : undefined,
+  };
+}
+
+function describeSciSqrt(val: number): SciBreakdown | null {
+  if (!Number.isFinite(val) || val <= 0) return null;
+  const sv = toBakuSci(val);
+  if (sv.e === 0) return null;
+
+  let adjM = sv.m;
+  let adjE = sv.e;
+  let adjusted = false;
+  if (Math.abs(adjE % 2) === 1) {
+    adjM = cleanSciFloat(adjM * 10);
+    adjE = adjE - 1;
+    adjusted = true;
+  }
+
+  const rootM = cleanSciFloat(Math.sqrt(adjM));
+  const halfE = adjE / 2;
+  const norm = normalizeSci(rootM, halfE);
+  const value = Number(`${norm.m}e${norm.e}`);
+  if (!Number.isFinite(value)) return null;
+
+  const origTex = formatSciPairTex(sv.m, sv.e);
+  const origExpr = formatSciPairExpr(sv.m, sv.e);
+  const adjPartTex = adjusted ? ` = \\sqrt{${formatSciPairTex(adjM, adjE, true)}}` : '';
+  const adjPartExpr = adjusted ? ` = √(${formatSciPairExpr(adjM, adjE, true)})` : '';
+  const splitTex = `\\sqrt{${adjM}} \\times 10^{\\frac{${adjE}}{2}}`;
+  const splitExpr = `√${adjM} × 10^(${adjE}/2)`;
+  const rawTex = formatSciPairTex(rootM, halfE, true);
+  const rawExpr = formatSciPairExpr(rootM, halfE, true);
+  const finalTex = formatSciPairTex(norm.m, norm.e);
+  const finalExpr = formatSciPairExpr(norm.m, norm.e);
+  const tailTex = norm.changed ? ` = ${rawTex} = ${finalTex}` : ` = ${finalTex}`;
+  const tailExpr = norm.changed ? ` = ${rawExpr} = ${finalExpr}` : ` = ${finalExpr}`;
+
+  return {
+    title: 'Tarik akar kuadrat notasi ilmiah',
+    expr: `√(${origExpr})${adjPartExpr} = ${splitExpr}${tailExpr}`,
+    latex: `\\sqrt{${origTex}}${adjPartTex} = ${splitTex}${tailTex}`,
+    value,
+    note: adjusted
+      ? `Pangkat disesuaikan menjadi genap (${adjE}) agar mudah diakarkan.`
+      : undefined,
+  };
+}
+
+function describeSciMulDiv(a: number, b: number, op: '*' | '/'): SciBreakdown | null {
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a === 0 || b === 0) return null;
+  const sa = toBakuSci(a);
+  const sb = toBakuSci(b);
+  if (sa.e === 0 && sb.e === 0) return null;
+
+  const rawM = cleanSciFloat(op === '*' ? sa.m * sb.m : sa.m / sb.m);
+  const rawE = op === '*' ? sa.e + sb.e : sa.e - sb.e;
+  if (!Number.isFinite(rawM)) return null;
+  const norm = normalizeSci(rawM, rawE);
+  const value = Number(`${norm.m}e${norm.e}`);
+  if (!Number.isFinite(value)) return null;
+
+  const expOp: '+' | '-' = op === '*' ? '+' : '-';
+  const groupTex =
+    op === '*'
+      ? `\\left(${sa.m} \\cdot ${sb.m < 0 ? `\\left(${sb.m}\\right)` : sb.m}\\right) \\times 10^{${formatExpOpTex(sa.e, expOp, sb.e)}}`
+      : `\\frac{${sa.m}}{${sb.m}} \\times 10^{${formatExpOpTex(sa.e, expOp, sb.e)}}`;
+  const groupExpr =
+    op === '*'
+      ? `(${sa.m} · ${sb.m < 0 ? `(${sb.m})` : sb.m}) × 10^(${formatExpOpExpr(sa.e, expOp, sb.e)})`
+      : `(${sa.m} / ${sb.m < 0 ? `(${sb.m})` : sb.m}) × 10^(${formatExpOpExpr(sa.e, expOp, sb.e)})`;
+
+  const lhsTex =
+    op === '*'
+      ? `${wrapSciPairTex(sa.m, sa.e)} \\cdot ${wrapSciPairTex(sb.m, sb.e)}`
+      : `\\frac{${formatSciPairTex(sa.m, sa.e)}}{${formatSciPairTex(sb.m, sb.e)}}`;
+  const lhsExpr =
+    op === '*'
+      ? `${wrapSciPairExpr(sa.m, sa.e)} · ${wrapSciPairExpr(sb.m, sb.e)}`
+      : `${wrapSciPairExpr(sa.m, sa.e)} / ${wrapSciPairExpr(sb.m, sb.e)}`;
+
+  const rawTex = formatSciPairTex(rawM, rawE, true);
+  const rawExpr = formatSciPairExpr(rawM, rawE, true);
+  const finalTex = formatSciPairTex(norm.m, norm.e);
+  const finalExpr = formatSciPairExpr(norm.m, norm.e);
+  const suffixTex = norm.changed ? ` = ${rawTex} = ${finalTex}` : ` = ${finalTex}`;
+  const suffixExpr = norm.changed ? ` = ${rawExpr} = ${finalExpr}` : ` = ${finalExpr}`;
+
+  return {
+    title:
+      op === '*'
+        ? 'Kalikan mantisa dan jumlahkan pangkat 10'
+        : 'Bagi mantisa dan kurangkan pangkat 10',
+    expr: `${lhsExpr} = ${groupExpr}${suffixExpr}`,
+    latex: `${lhsTex} = ${groupTex}${suffixTex}`,
+    value,
+    note: norm.changed
+      ? `Disesuaikan ke bentuk baku (1 ≤ |a| < 10): ${rawExpr} = ${finalExpr}.`
+      : undefined,
+  };
+}
+
+function describeSciAddSub(a: number, b: number, op: '+' | '-'): SciBreakdown | null {
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a === 0 || b === 0) return null;
+  const sa = toBakuSci(a);
+  const sb = toBakuSci(b);
+  if (sa.e === 0 && sb.e === 0) return null;
+  if (Math.abs(sa.e - sb.e) > 10) return null;
+
+  const targetExp = Math.max(sa.e, sb.e);
+  const m1 = cleanSciFloat(sa.m * Math.pow(10, sa.e - targetExp));
+  const m2 = cleanSciFloat(sb.m * Math.pow(10, sb.e - targetExp));
+  const rawM = cleanSciFloat(op === '+' ? m1 + m2 : m1 - m2);
+  const norm = normalizeSci(rawM, targetExp);
+  const value = Number(`${norm.m}e${norm.e}`);
+  if (!Number.isFinite(value)) return null;
+
+  const lhsTex = `${wrapSciPairTex(sa.m, sa.e)} ${op} ${wrapSciPairTex(sb.m, sb.e)}`;
+  const lhsExpr = `${wrapSciPairExpr(sa.m, sa.e)} ${op} ${wrapSciPairExpr(sb.m, sb.e)}`;
+  const m2Disp = m2 < 0 ? `\\left(${m2}\\right)` : String(m2);
+  const m2DispExpr = m2 < 0 ? `(${m2})` : String(m2);
+  const groupTex = `\\left(${m1} ${op} ${m2Disp}\\right) \\times 10^{${targetExp}}`;
+  const groupExpr = `(${m1} ${op} ${m2DispExpr}) × 10^${targetExp}`;
+  const rawTex = formatSciPairTex(rawM, targetExp, true);
+  const rawExpr = formatSciPairExpr(rawM, targetExp, true);
+  const finalTex = formatSciPairTex(norm.m, norm.e);
+  const finalExpr = formatSciPairExpr(norm.m, norm.e);
+
+  const sameExp = sa.e === sb.e;
+  const suffixTex =
+    rawM === 0
+      ? ' = 0'
+      : norm.changed
+        ? ` = ${rawTex} = ${finalTex}`
+        : ` = ${finalTex}`;
+  const suffixExpr =
+    rawM === 0
+      ? ' = 0'
+      : norm.changed
+        ? ` = ${rawExpr} = ${finalExpr}`
+        : ` = ${finalExpr}`;
+
+  return {
+    title: sameExp
+      ? 'Jumlahkan/kurangkan mantisa pada pangkat 10 yang sama'
+      : `Samakan pangkat menjadi 10^${targetExp}`,
+    expr: `${lhsExpr} = ${groupExpr}${suffixExpr}`,
+    latex: `${lhsTex} = ${groupTex}${suffixTex}`,
+    value,
+    note:
+      norm.changed && rawM !== 0
+        ? `Disesuaikan ke bentuk baku (1 ≤ |a| < 10): ${rawExpr} = ${finalExpr}.`
+        : undefined,
+  };
+}
+
+function findAndReduceFirstSciNode(
+  node: MathNode,
+  cat: ReductionCategory
+): { next: MathNode; breakdown: SciBreakdown } | null {
+  let matched: SciBreakdown | null = null;
+
+  const walk = (cur: MathNode): MathNode => {
+    if (matched) return cur;
+
+    if (cur.type === 'ParenthesisNode') {
+      const inner = walk((cur as unknown as { content: MathNode }).content);
+      if (matched) {
+        const innerVal = extractNumericValue(inner);
+        if (innerVal !== null && innerVal >= 0) {
+          return new math.ConstantNode(innerVal);
+        }
+        return new math.ParenthesisNode(inner);
+      }
+      return cur;
+    }
+
+    if (cur.type === 'FunctionNode' && cat === 'fn') {
+      const fnNode = cur as unknown as { fn: MathNode; args: MathNode[] };
+      const newArgs = fnNode.args.map(walk);
+      if (matched) return new math.FunctionNode(fnNode.fn, newArgs);
+      const fnName =
+        fnNode.fn.type === 'SymbolNode'
+          ? (fnNode.fn as unknown as { name: string }).name
+          : '';
+      if (fnName === 'sqrt' && fnNode.args.length === 1) {
+        const val = extractNumericValue(fnNode.args[0]);
+        if (val !== null) {
+          const bd = describeSciSqrt(val);
+          if (bd) {
+            matched = bd;
+            return makeConstNode(bd.value);
+          }
+        }
+      }
+      return cur;
+    }
+
+    if (cur.type === 'OperatorNode') {
+      const opNode = cur as unknown as {
+        op: OperatorNode['op'];
+        fn: OperatorNode['fn'];
+        args: MathNode[];
+      };
+      const newArgs = opNode.args.map(walk);
+      if (matched) return new math.OperatorNode(opNode.op, opNode.fn, newArgs);
+
+      if (opNode.args.length === 2 && classifyNodeCategory(cur) === cat) {
+        const a = extractNumericValue(opNode.args[0]);
+        const b = extractNumericValue(opNode.args[1]);
+        if (a !== null && b !== null) {
+          let bd: SciBreakdown | null = null;
+          if (opNode.op === '^') bd = describeSciPower(a, b);
+          else if (opNode.op === '*' || opNode.op === '/') bd = describeSciMulDiv(a, b, opNode.op);
+          else if (opNode.op === '+' || opNode.op === '-') bd = describeSciAddSub(a, b, opNode.op);
+          if (bd) {
+            matched = bd;
+            return makeConstNode(bd.value);
+          }
+        }
+      }
+      return cur;
+    }
+
+    return cur;
+  };
+
+  let next = walk(node);
+  if (!matched) return null;
+
+  const topVal = extractNumericValue(next);
+  if (topVal !== null && next.type === 'ParenthesisNode') {
+    next =
+      topVal < 0
+        ? new math.OperatorNode('-', 'unaryMinus', [new math.ConstantNode(Math.abs(topVal))])
+        : new math.ConstantNode(topVal);
+  }
+  return { next, breakdown: matched };
 }
 
 function buildSubstitutedDisplay(
   node: MathNode,
   scope: Record<string, number>,
-  scientificDisplay?: Record<string, ScientificParts>
-): { expr: string; latex: string } {
+  scientificDisplay?: Record<string, ScientificParts>,
+  notationMode: NotationMode = 'auto'
+): { expr: string; latex: string; hasNonBakuInput: boolean; normalizedBaku?: Record<string, ScientificParts> } {
   const placeholders: Array<{ key: string; parts: ScientificParts }> = [];
+  let hasNonBakuInput = false;
+  const normalizedBaku: Record<string, ScientificParts> = {};
 
   const cloned = node.transform((child, _path, parent) => {
     if (child.type !== 'SymbolNode') return child;
@@ -131,6 +489,11 @@ function buildSubstitutedDisplay(
 
     const sci = scientificDisplay?.[name];
     if (sci && sci.exp !== 0) {
+      const norm = normalizeToBakuParts(sci);
+      if (norm.changed) {
+        hasNonBakuInput = true;
+      }
+      normalizedBaku[name] = { mantissa: norm.mantissa, exp: norm.exp };
       const key = `SCISLOT${placeholders.length}Z`;
       placeholders.push({ key, parts: sci });
       const sym = new math.SymbolNode(key);
@@ -144,11 +507,33 @@ function buildSubstitutedDisplay(
       return needsParen ? new math.ParenthesisNode(sym) : sym;
     }
 
+    if (notationMode === 'scientific') {
+      const val = scope[name];
+      const abs = Math.abs(val);
+      if (Number.isFinite(val) && (abs >= 10 || (abs > 0 && abs < 1))) {
+        const sv = toBakuSci(val);
+        if (sv.e !== 0) {
+          const parts: ScientificParts = { mantissa: String(sv.m), exp: sv.e };
+          normalizedBaku[name] = parts;
+          const key = `SCISLOT${placeholders.length}Z`;
+          placeholders.push({ key, parts });
+          const sym = new math.SymbolNode(key);
+          const needsParen =
+            sv.m < 0 ||
+            (parent &&
+              parent.type === 'OperatorNode' &&
+              (['^', '*'].includes((parent as unknown as { op: string }).op) ||
+                (parent as unknown as { fn: string }).fn === 'unaryMinus'));
+          return needsParen ? new math.ParenthesisNode(sym) : sym;
+        }
+      }
+    }
+
     return makeConstNode(scope[name]);
   });
 
   let expr = formatScientificUnicode(nodeToCleanExpr(cloned));
-  let latex = safeExprToLatex(nodeToCleanExpr(cloned));
+  let latex = safeExprToLatex(nodeToCleanExpr(cloned), notationMode);
 
   for (const { key, parts } of placeholders) {
     const texRep = formatScientificPartsLatex(parts);
@@ -158,7 +543,12 @@ function buildSubstitutedDisplay(
     expr = expr.replace(new RegExp(`\\b${key}\\b`, 'g'), exprRep);
   }
 
-  return { expr, latex };
+  return {
+    expr,
+    latex,
+    hasNonBakuInput,
+    normalizedBaku: hasNonBakuInput ? normalizedBaku : undefined,
+  };
 }
 
 function countVarOccurrences(node: MathNode, targetVar: string): number {
@@ -377,21 +767,26 @@ function buildDirectEvaluationSteps(
   scope: Record<string, number>,
   angleUnit: AngleUnit,
   finalResult: EvaluationResult,
-  scientificDisplay?: Record<string, ScientificParts>
+  scientificDisplay?: Record<string, ScientificParts>,
+  notationMode: NotationMode = 'auto'
 ): SolutionStep[] {
   const steps: SolutionStep[] = [];
   const prefixExpr = lhsVar ? `${formatVariableDisplay(lhsVar)} = ` : '';
   const prefixTex = lhsVar ? `${variableToLatex(lhsVar)} = ` : '';
+  const finalFormatted =
+    finalResult.ok && typeof finalResult.value === 'number'
+      ? formatNumericResult(finalResult.value, notationMode)
+      : finalResult.formatted;
 
   const pushUniqueStep = (title: string, exprBody: string, note?: string, customLatex?: string) => {
     const displayBody = formatScientificUnicode(exprBody);
     const fullExpr = `${prefixExpr}${formatExpressionDisplay(displayBody)}`.trim();
     const last = steps[steps.length - 1];
-    if (last && last.expression === fullExpr) return;
+    if (last && last.expression === fullExpr && !customLatex) return;
     steps.push({
       title,
       expression: fullExpr,
-      latex: `${prefixTex}${customLatex ?? safeExprToLatex(exprBody)}`,
+      latex: `${prefixTex}${customLatex ?? safeExprToLatex(exprBody, notationMode)}`,
       note,
     });
   };
@@ -408,13 +803,50 @@ function buildDirectEvaluationSteps(
     let working = substituteVariablesIntoNode(parsed, scope);
 
     if (hasVars) {
-      const subDisplay = buildSubstitutedDisplay(parsed, scope, scientificDisplay);
+      const subDisplay = buildSubstitutedDisplay(parsed, scope, scientificDisplay, notationMode);
       pushUniqueStep('Substitusi nilai variabel yang diketahui', subDisplay.expr, undefined, subDisplay.latex);
+
+      if (notationMode === 'scientific' && subDisplay.hasNonBakuInput && subDisplay.normalizedBaku) {
+        const bakuDisplay = buildSubstitutedDisplay(parsed, scope, subDisplay.normalizedBaku, notationMode);
+        pushUniqueStep(
+          'Ubah ke bentuk baku (1 ≤ |a| < 10)',
+          bakuDisplay.expr,
+          'Setiap faktor dinormalisasi agar nilai mantisa berada di antara 1 dan 10.',
+          bakuDisplay.latex
+        );
+      }
     }
 
-    for (let iter = 0; iter < 12; iter++) {
+    for (let iter = 0; iter < 16; iter++) {
       const cat = findHighestPriorityCategory(working);
       if (!cat) break;
+
+      if (notationMode === 'scientific') {
+        const sciStep = findAndReduceFirstSciNode(working, cat);
+        if (sciStep) {
+          const isFinal = findHighestPriorityCategory(sciStep.next) === null;
+          working = sciStep.next;
+          if (isFinal) {
+            steps.push({
+              title: sciStep.breakdown.title,
+              expression: `${prefixExpr}${sciStep.breakdown.expr}`.trim(),
+              latex: `${prefixTex}${sciStep.breakdown.latex}`,
+              note: sciStep.breakdown.note,
+            });
+            break;
+          }
+          // Emit focused rule step + updated full expression
+          steps.push({
+            title: sciStep.breakdown.title,
+            expression: sciStep.breakdown.expr,
+            latex: sciStep.breakdown.latex,
+            note: sciStep.breakdown.note,
+          });
+          pushUniqueStep('Bentuk ekspresi setelah disederhanakan', nodeToCleanExpr(working));
+          continue;
+        }
+      }
+
       const { node: next, changed } = reduceCategoryOnce(working, cat, angleUnit);
       if (!changed) break;
       working = next;
@@ -422,9 +854,9 @@ function buildDirectEvaluationSteps(
       if (isFinal && finalResult.ok) {
         pushUniqueStep(
           'Hasil akhir perhitungan',
-          finalResult.formatted,
+          finalFormatted,
           undefined,
-          formatNumTex(finalResult.value ?? Number(finalResult.formatted))
+          formatNumTex(finalResult.value ?? Number(finalFormatted), notationMode)
         );
         break;
       }
@@ -439,13 +871,16 @@ function buildDirectEvaluationSteps(
   }
 
   if (finalResult.ok && steps.length > 0) {
-    const finalExpr = `${prefixExpr}${formatScientificUnicode(finalResult.formatted)}`.trim();
+    const finalExpr = `${prefixExpr}${formatScientificUnicode(finalFormatted)}`.trim();
     const last = steps[steps.length - 1];
-    if (last.expression !== finalExpr) {
+    const alreadyShowsFinal =
+      last.expression === finalExpr ||
+      last.expression.endsWith(`= ${formatScientificUnicode(finalFormatted)}`);
+    if (!alreadyShowsFinal) {
       steps.push({
         title: 'Hasil akhir perhitungan',
         expression: finalExpr,
-        latex: `${prefixTex}${formatNumTex(finalResult.value ?? Number(finalResult.formatted))}`,
+        latex: `${prefixTex}${formatNumTex(finalResult.value ?? Number(finalFormatted), notationMode)}`,
       });
     }
   }
@@ -560,7 +995,8 @@ function formatPolyTerms(
   a: number,
   b: number,
   c: number,
-  varName: string
+  varName: string,
+  notationMode: NotationMode = 'auto'
 ): { expr: string; latex: string } {
   const varTex = variableToLatex(varName);
   const exprParts: string[] = [];
@@ -571,8 +1007,8 @@ function formatPolyTerms(
     const isNeg = coef < 0;
     const absVal = Math.abs(coef);
     const isOne = Math.abs(absVal - 1) <= 1e-12 && exprSuffix !== '';
-    const coefExpr = isOne ? '' : formatNumDisplay(absVal);
-    const coefTex = isOne ? '' : formatNumTex(absVal);
+    const coefExpr = isOne ? '' : formatNumDisplay(absVal, notationMode);
+    const coefTex = isOne ? '' : formatNumTex(absVal, notationMode);
     const sign = exprParts.length === 0 ? (isNeg ? '-' : '') : isNeg ? ' - ' : ' + ';
     const mulExpr = coefExpr && exprSuffix ? ' * ' : '';
     const displayCoefTex = coefTex && coefTex.includes('\\times 10') && texSuffix ? `\\left(${coefTex}\\right)` : coefTex;
@@ -613,7 +1049,8 @@ function trySolvePoly2(
   scope: Record<string, number>,
   angleUnit: AngleUnit,
   preferredSeed?: number,
-  scientificDisplay?: Record<string, ScientificParts>
+  scientificDisplay?: Record<string, ScientificParts>,
+  notationMode: NotationMode = 'auto'
 ): SolveWithStepsResult | null {
   const lhsPoly = nodeToPoly2(lhsNode, targetVar, scope, angleUnit);
   const rhsPoly = nodeToPoly2(rhsNode, targetVar, scope, angleUnit);
@@ -636,9 +1073,11 @@ function trySolvePoly2(
   }
 
   const varTex = variableToLatex(targetVar);
-  const hasExplicitSci = Boolean(scientificDisplay && Object.keys(scientificDisplay).length > 0);
+  const hasExplicitSci =
+    notationMode === 'scientific' ||
+    Boolean(scientificDisplay && Object.keys(scientificDisplay).length > 0);
   const subLhsDisp = hasExplicitSci
-    ? buildSubstitutedDisplay(lhsNode, scope, scientificDisplay)
+    ? buildSubstitutedDisplay(lhsNode, scope, scientificDisplay, notationMode)
     : (() => {
         const subLhs = simplifyConstantSubtrees(
           substituteVariablesIntoNode(lhsNode, scope),
@@ -647,10 +1086,10 @@ function trySolvePoly2(
           angleUnit
         );
         const expr = nodeToCleanExpr(subLhs);
-        return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr) };
+        return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr, notationMode), hasNonBakuInput: false };
       })();
   const subRhsDisp = hasExplicitSci
-    ? buildSubstitutedDisplay(rhsNode, scope, scientificDisplay)
+    ? buildSubstitutedDisplay(rhsNode, scope, scientificDisplay, notationMode)
     : (() => {
         const subRhs = simplifyConstantSubtrees(
           substituteVariablesIntoNode(rhsNode, scope),
@@ -659,7 +1098,7 @@ function trySolvePoly2(
           angleUnit
         );
         const expr = nodeToCleanExpr(subRhs);
-        return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr) };
+        return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr, notationMode), hasNonBakuInput: false };
       })();
 
   const subEqExpr = `${subLhsDisp.expr} = ${subRhsDisp.expr}`;
@@ -667,7 +1106,7 @@ function trySolvePoly2(
     {
       title: 'Persamaan awal',
       expression: formatExpressionDisplay(rawEquation),
-      latex: expressionToLatex(rawEquation),
+      latex: expressionToLatex(rawEquation, { notationMode }),
     },
   ];
   if (Object.keys(scope).length > 0 && subEqExpr !== rawEquation) {
@@ -684,34 +1123,39 @@ function trySolvePoly2(
     const rhsConst = diffB < 0 ? diffC : -diffC; // bVal * x = rhsConst
     const root = rhsConst / bVal;
 
-    const lhsLinear = formatPolyTerms(0, bVal, 0, targetVar);
+    const lhsLinear = formatPolyTerms(0, bVal, 0, targetVar, notationMode);
     steps.push({
       title: `Sederhanakan ke bentuk linear (${formatVariableDisplay(targetVar)} di ruas kiri)`,
-      expression: `${lhsLinear.expr} = ${formatNumericResult(rhsConst)}`,
-      latex: `${lhsLinear.latex} = ${formatNumTex(rhsConst)}`,
+      expression: `${lhsLinear.expr} = ${formatNumDisplay(rhsConst, notationMode)}`,
+      latex: `${lhsLinear.latex} = ${formatNumTex(rhsConst, notationMode)}`,
     });
 
     if (Math.abs(bVal - 1) > 1e-12) {
+      const divBd = notationMode === 'scientific' ? describeSciMulDiv(rhsConst, bVal, '/') : null;
       steps.push({
-        title: `Bagi kedua ruas dengan ${formatNumericResult(bVal)}`,
-        expression: `${formatVariableDisplay(targetVar)} = ${formatNumericResult(rhsConst)} / ${wrapNegativeExpr(bVal)}`,
-        latex: `${varTex} = \\frac{${formatNumTex(rhsConst)}}{${formatNumTex(bVal)}}`,
+        title: `Bagi kedua ruas dengan ${formatNumDisplay(bVal, notationMode)}`,
+        expression: `${formatVariableDisplay(targetVar)} = ${formatNumDisplay(rhsConst, notationMode)} / ${wrapNegativeExpr(bVal, notationMode)}`,
+        latex: divBd
+          ? `${varTex} = ${divBd.latex}`
+          : `${varTex} = \\frac{${formatNumTex(rhsConst, notationMode)}}{${formatNumTex(bVal, notationMode)}}`,
+        note: divBd?.note,
       });
     }
 
     steps.push({
       title: `Nilai ${formatVariableDisplay(targetVar)}`,
-      expression: `${formatVariableDisplay(targetVar)} = ${formatNumericResult(root)}`,
-      latex: `${varTex} = ${formatNumTex(root)}`,
+      expression: `${formatVariableDisplay(targetVar)} = ${formatNumDisplay(root, notationMode)}`,
+      latex: `${varTex} = ${formatNumTex(root, notationMode)}`,
     });
 
+    const formattedRoot = formatNumericResult(root, notationMode);
     return {
       ok: true,
       value: root,
-      formatted: formatNumericResult(root),
+      formatted: formattedRoot,
       steps,
       allSolutions: [root],
-      allFormatted: [formatNumericResult(root)],
+      allFormatted: [formattedRoot],
       solverMethod: 'linear',
     };
   }
@@ -722,12 +1166,12 @@ function trySolvePoly2(
   const B = diffB * signFlip;
   const C = diffC * signFlip;
 
-  const quadStd = formatPolyTerms(A, B, C, targetVar);
+  const quadStd = formatPolyTerms(A, B, C, targetVar, notationMode);
   steps.push({
     title: 'Susun ke bentuk baku persamaan kuadrat (Ax² + Bx + C = 0)',
     expression: `${formatExpressionDisplay(quadStd.expr)} = 0`,
     latex: `${quadStd.latex} = 0`,
-    note: `Diperoleh koefisien A = ${formatNumDisplay(A)}, B = ${formatNumDisplay(B)}, C = ${formatNumDisplay(C)}`,
+    note: `Diperoleh koefisien A = ${formatNumDisplay(A, notationMode)}, B = ${formatNumDisplay(B, notationMode)}, C = ${formatNumDisplay(C, notationMode)}`,
   });
 
   const bSq = B * B;
@@ -740,12 +1184,12 @@ function trySolvePoly2(
 
   const fourAcTex =
     fourAC >= 0
-      ? `- ${formatNumTex(fourAC)}`
-      : `+ ${formatNumTex(Math.abs(fourAC))}`;
+      ? `- ${formatNumTex(fourAC, notationMode)}`
+      : `+ ${formatNumTex(Math.abs(fourAC), notationMode)}`;
   const fourAcExpr =
     fourAC >= 0
-      ? `- ${formatNumDisplay(fourAC)}`
-      : `+ ${formatNumDisplay(Math.abs(fourAC))}`;
+      ? `- ${formatNumDisplay(fourAC, notationMode)}`
+      : `+ ${formatNumDisplay(Math.abs(fourAC), notationMode)}`;
 
   let discNote = 'Karena D > 0, terdapat dua akar real yang berbeda.';
   if (D < 0) {
@@ -756,8 +1200,8 @@ function trySolvePoly2(
 
   steps.push({
     title: 'Hitung nilai diskriminan (D = B² − 4AC)',
-    expression: `D = ${wrapNegativeExpr(B)}^2 - 4 * ${wrapNegativeExpr(A)} * ${wrapNegativeExpr(C)} = ${formatNumDisplay(bSq)} ${fourAcExpr} = ${formatNumDisplay(D)}`,
-    latex: `D = ${wrapNegativeTex(B)}^{2} - 4 \\cdot ${wrapNegativeTex(A)} \\cdot ${wrapNegativeTex(C)} = ${formatNumTex(bSq)} ${fourAcTex} = ${formatNumTex(D)}`,
+    expression: `D = ${wrapNegativeExpr(B, notationMode)}^2 - 4 * ${wrapNegativeExpr(A, notationMode)} * ${wrapNegativeExpr(C, notationMode)} = ${formatNumDisplay(bSq, notationMode)} ${fourAcExpr} = ${formatNumDisplay(D, notationMode)}`,
+    latex: `D = ${wrapNegativeTex(B, notationMode)}^{2} - 4 \\cdot ${wrapNegativeTex(A, notationMode)} \\cdot ${wrapNegativeTex(C, notationMode)} = ${formatNumTex(bSq, notationMode)} ${fourAcTex} = ${formatNumTex(D, notationMode)}`,
     note: discNote,
   });
 
@@ -765,7 +1209,7 @@ function trySolvePoly2(
     return {
       ok: false,
       formatted: '—',
-      error: `Tidak ada solusi real untuk "${formatVariableDisplay(targetVar)}" (diskriminan D = ${formatNumericResult(D)} < 0).`,
+      error: `Tidak ada solusi real untuk "${formatVariableDisplay(targetVar)}" (diskriminan D = ${formatNumDisplay(D, notationMode)} < 0).`,
       steps,
       solverMethod: 'quadratic',
     };
@@ -778,22 +1222,23 @@ function trySolvePoly2(
     const root = negB / twoA;
     steps.push({
       title: 'Substitusi ke rumus ABC (D = 0)',
-      expression: `${formatVariableDisplay(targetVar)} = ${formatNumericResult(negB)} / ${formatNumericResult(twoA)}`,
-      latex: `${varTex} = \\frac{-${wrapNegativeTex(B)}}{2 \\cdot ${wrapNegativeTex(A)}} = \\frac{${formatNumTex(negB)}}{${formatNumTex(twoA)}}`,
+      expression: `${formatVariableDisplay(targetVar)} = ${formatNumDisplay(negB, notationMode)} / ${formatNumDisplay(twoA, notationMode)}`,
+      latex: `${varTex} = \\frac{-${wrapNegativeTex(B, notationMode)}}{2 \\cdot ${wrapNegativeTex(A, notationMode)}} = \\frac{${formatNumTex(negB, notationMode)}}{${formatNumTex(twoA, notationMode)}}`,
     });
     steps.push({
       title: `Akar persamaan ${formatVariableDisplay(targetVar)}`,
-      expression: `${formatVariableDisplay(targetVar)} = ${formatNumericResult(root)}`,
-      latex: `${varTex} = ${formatNumTex(root)}`,
+      expression: `${formatVariableDisplay(targetVar)} = ${formatNumDisplay(root, notationMode)}`,
+      latex: `${varTex} = ${formatNumTex(root, notationMode)}`,
     });
 
+    const formattedRoot = formatNumericResult(root, notationMode);
     return {
       ok: true,
       value: root,
-      formatted: formatNumericResult(root),
+      formatted: formattedRoot,
       steps,
       allSolutions: [root],
-      allFormatted: [formatNumericResult(root)],
+      allFormatted: [formattedRoot],
       solverMethod: 'quadratic',
     };
   }
@@ -804,28 +1249,28 @@ function trySolvePoly2(
 
   steps.push({
     title: 'Substitusi ke rumus kuadrat (rumus ABC)',
-    expression: `${formatVariableDisplay(targetVar)} = (${formatNumericResult(negB)} ± sqrt(${formatNumericResult(D)})) / ${formatNumericResult(twoA)}`,
-    latex: `${varTex} = \\frac{-${wrapNegativeTex(B)} \\pm \\sqrt{${formatNumTex(D)}}}{2 \\cdot ${wrapNegativeTex(A)}} = \\frac{${formatNumTex(negB)} \\pm ${formatNumTex(sqrtD)}}{${formatNumTex(twoA)}}`,
+    expression: `${formatVariableDisplay(targetVar)} = (${formatNumDisplay(negB, notationMode)} ± sqrt(${formatNumDisplay(D, notationMode)})) / ${formatNumDisplay(twoA, notationMode)}`,
+    latex: `${varTex} = \\frac{-${wrapNegativeTex(B, notationMode)} \\pm \\sqrt{${formatNumTex(D, notationMode)}}}{2 \\cdot ${wrapNegativeTex(A, notationMode)}} = \\frac{${formatNumTex(negB, notationMode)} \\pm ${formatNumTex(sqrtD, notationMode)}}{${formatNumTex(twoA, notationMode)}}`,
   });
 
   const best = pickPreferredSolution([x1, x2], preferredSeed);
-  const f1 = formatNumericResult(x1);
-  const f2 = formatNumericResult(x2);
+  const f1 = formatNumericResult(x1, notationMode);
+  const f2 = formatNumericResult(x2, notationMode);
 
   steps.push({
     title: `Hitung kedua akar (${formatVariableDisplay(targetVar)}₁ dan ${formatVariableDisplay(targetVar)}₂)`,
-    expression: `${formatVariableDisplay(targetVar)}₁ = ${f1},  ${formatVariableDisplay(targetVar)}₂ = ${f2}`,
-    latex: `${varTex}_{1} = ${formatNumTex(x1)}, \\quad ${varTex}_{2} = ${formatNumTex(x2)}`,
+    expression: `${formatVariableDisplay(targetVar)}₁ = ${formatScientificUnicode(f1)},  ${formatVariableDisplay(targetVar)}₂ = ${formatScientificUnicode(f2)}`,
+    latex: `${varTex}_{1} = ${formatNumTex(x1, notationMode)}, \\quad ${varTex}_{2} = ${formatNumTex(x2, notationMode)}`,
     note:
       best >= 0 && (x1 < 0 || x2 < 0)
-        ? `Nilai non-negatif ${formatVariableDisplay(targetVar)} = ${formatNumericResult(best)} dipilih sebagai hasil utama.`
+        ? `Nilai non-negatif ${formatVariableDisplay(targetVar)} = ${formatNumDisplay(best, notationMode)} dipilih sebagai hasil utama.`
         : undefined,
   });
 
   return {
     ok: true,
     value: best,
-    formatted: formatNumericResult(best),
+    formatted: formatNumericResult(best, notationMode),
     steps,
     allSolutions: [x1, x2],
     allFormatted: [f1, f2],
@@ -845,7 +1290,8 @@ function trySolveSingleOccurrence(
   scope: Record<string, number>,
   angleUnit: AngleUnit,
   preferredSeed?: number,
-  scientificDisplay?: Record<string, ScientificParts>
+  scientificDisplay?: Record<string, ScientificParts>,
+  notationMode: NotationMode = 'auto'
 ): SolveWithStepsResult | null {
   const lhsCount = countVarOccurrences(lhsNode, targetVar);
   const rhsCount = countVarOccurrences(rhsNode, targetVar);
@@ -865,9 +1311,11 @@ function trySolveSingleOccurrence(
   );
   let workingRhs = constEval.value;
 
-  const hasExplicitSci = Boolean(scientificDisplay && Object.keys(scientificDisplay).length > 0);
+  const hasExplicitSci =
+    notationMode === 'scientific' ||
+    Boolean(scientificDisplay && Object.keys(scientificDisplay).length > 0);
   const subLhsDisp = hasExplicitSci
-    ? buildSubstitutedDisplay(lhsNode, scope, scientificDisplay)
+    ? buildSubstitutedDisplay(lhsNode, scope, scientificDisplay, notationMode)
     : (() => {
         const subLhs = simplifyConstantSubtrees(
           substituteVariablesIntoNode(lhsNode, scope),
@@ -876,10 +1324,10 @@ function trySolveSingleOccurrence(
           angleUnit
         );
         const expr = nodeToCleanExpr(subLhs);
-        return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr) };
+        return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr, notationMode), hasNonBakuInput: false };
       })();
   const subRhsDisp = hasExplicitSci
-    ? buildSubstitutedDisplay(rhsNode, scope, scientificDisplay)
+    ? buildSubstitutedDisplay(rhsNode, scope, scientificDisplay, notationMode)
     : (() => {
         const subRhs = simplifyConstantSubtrees(
           substituteVariablesIntoNode(rhsNode, scope),
@@ -888,7 +1336,7 @@ function trySolveSingleOccurrence(
           angleUnit
         );
         const expr = nodeToCleanExpr(subRhs);
-        return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr) };
+        return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr, notationMode), hasNonBakuInput: false };
       })();
 
   const subEqExpr = `${subLhsDisp.expr} = ${subRhsDisp.expr}`;
@@ -896,7 +1344,7 @@ function trySolveSingleOccurrence(
     {
       title: 'Persamaan awal',
       expression: formatExpressionDisplay(rawEquation),
-      latex: expressionToLatex(rawEquation),
+      latex: expressionToLatex(rawEquation, { notationMode }),
     },
   ];
   if (Object.keys(scope).length > 0 && subEqExpr !== rawEquation) {
@@ -908,15 +1356,21 @@ function trySolveSingleOccurrence(
   }
 
   const varTex = variableToLatex(targetVar);
-  const pushStep = (title: string, lhs: MathNode, rhsNum: number, note?: string) => {
+  const pushStep = (
+    title: string,
+    lhs: MathNode,
+    rhsNum: number,
+    note?: string,
+    customRhsTex?: string
+  ) => {
     const lhsExpr = nodeToCleanExpr(unwrapOuterParens(lhs));
-    const rhsExpr = formatNumDisplay(rhsNum);
+    const rhsExpr = formatNumDisplay(rhsNum, notationMode);
     const fullDisplay = formatExpressionDisplay(`${formatScientificUnicode(lhsExpr)} = ${rhsExpr}`);
-    if (steps[steps.length - 1]?.expression === fullDisplay) return;
+    if (!customRhsTex && steps[steps.length - 1]?.expression === fullDisplay) return;
     steps.push({
       title,
       expression: fullDisplay,
-      latex: `${safeExprToLatex(lhsExpr)} = ${formatNumTex(rhsNum)}`,
+      latex: `${safeExprToLatex(lhsExpr, notationMode)} = ${customRhsTex ?? formatNumTex(rhsNum, notationMode)}`,
       note,
     });
   };
@@ -961,12 +1415,16 @@ function trySolveSingleOccurrence(
           const varNode = leftHas ? left : right;
           const cVal = evaluateExpression(nodeToCleanExpr(constNode), scope, angleUnit);
           if (!cVal.ok || typeof cVal.value !== 'number') return null;
+          const prevRhs = workingRhs;
+          const bd = notationMode === 'scientific' ? describeSciAddSub(prevRhs, cVal.value, '-') : null;
           workingLhs = varNode;
           workingRhs = workingRhs - cVal.value;
           pushStep(
-            `Kurangkan kedua ruas dengan ${formatNumericResult(cVal.value)}`,
+            `Kurangkan kedua ruas dengan ${formatNumDisplay(cVal.value, notationMode)}`,
             workingLhs,
-            workingRhs
+            workingRhs,
+            bd?.note,
+            bd?.latex
           );
           continue;
         }
@@ -975,22 +1433,30 @@ function trySolveSingleOccurrence(
           if (leftHas) {
             const cVal = evaluateExpression(nodeToCleanExpr(right), scope, angleUnit);
             if (!cVal.ok || typeof cVal.value !== 'number') return null;
+            const prevRhs = workingRhs;
+            const bd = notationMode === 'scientific' ? describeSciAddSub(prevRhs, cVal.value, '+') : null;
             workingLhs = left;
             workingRhs = workingRhs + cVal.value;
             pushStep(
-              `Tambahkan kedua ruas dengan ${formatNumericResult(cVal.value)}`,
+              `Tambahkan kedua ruas dengan ${formatNumDisplay(cVal.value, notationMode)}`,
               workingLhs,
-              workingRhs
+              workingRhs,
+              bd?.note,
+              bd?.latex
             );
           } else {
             const cVal = evaluateExpression(nodeToCleanExpr(left), scope, angleUnit);
             if (!cVal.ok || typeof cVal.value !== 'number') return null;
+            const prevRhs = workingRhs;
+            const bd = notationMode === 'scientific' ? describeSciAddSub(cVal.value, prevRhs, '-') : null;
             workingLhs = right;
             workingRhs = cVal.value - workingRhs;
             pushStep(
-              `Isolasi suku pengurang (${formatNumericResult(cVal.value)} − hasil)`,
+              `Isolasi suku pengurang (${formatNumDisplay(cVal.value, notationMode)} − hasil)`,
               workingLhs,
-              workingRhs
+              workingRhs,
+              bd?.note,
+              bd?.latex
             );
           }
           continue;
@@ -1003,12 +1469,16 @@ function trySolveSingleOccurrence(
           if (!cVal.ok || typeof cVal.value !== 'number' || Math.abs(cVal.value) < 1e-300) {
             return null;
           }
+          const prevRhs = workingRhs;
+          const bd = notationMode === 'scientific' ? describeSciMulDiv(prevRhs, cVal.value, '/') : null;
           workingLhs = varNode;
           workingRhs = workingRhs / cVal.value;
           pushStep(
-            `Bagi kedua ruas dengan ${formatNumDisplay(cVal.value)}`,
+            `Bagi kedua ruas dengan ${formatNumDisplay(cVal.value, notationMode)}`,
             workingLhs,
-            workingRhs
+            workingRhs,
+            bd?.note,
+            bd?.latex
           );
           continue;
         }
@@ -1017,24 +1487,32 @@ function trySolveSingleOccurrence(
           if (leftHas) {
             const cVal = evaluateExpression(nodeToCleanExpr(right), scope, angleUnit);
             if (!cVal.ok || typeof cVal.value !== 'number') return null;
+            const prevRhs = workingRhs;
+            const bd = notationMode === 'scientific' ? describeSciMulDiv(prevRhs, cVal.value, '*') : null;
             workingLhs = left;
             workingRhs = workingRhs * cVal.value;
             pushStep(
-              `Kalikan kedua ruas dengan ${formatNumDisplay(cVal.value)}`,
+              `Kalikan kedua ruas dengan ${formatNumDisplay(cVal.value, notationMode)}`,
               workingLhs,
-              workingRhs
+              workingRhs,
+              bd?.note,
+              bd?.latex
             );
           } else {
             const cVal = evaluateExpression(nodeToCleanExpr(left), scope, angleUnit);
             if (!cVal.ok || typeof cVal.value !== 'number' || Math.abs(workingRhs) < 1e-300) {
               return null;
             }
+            const prevRhs = workingRhs;
+            const bd = notationMode === 'scientific' ? describeSciMulDiv(cVal.value, prevRhs, '/') : null;
             workingLhs = right;
             workingRhs = cVal.value / workingRhs;
             pushStep(
-              `Tukar penyebut: ${nodeToCleanExpr(unwrapOuterParens(right))} = ${formatNumDisplay(cVal.value)} / ${wrapNegativeExpr(workingRhs === 0 ? 1 : cVal.value / workingRhs)}`,
+              `Tukar penyebut: ${nodeToCleanExpr(unwrapOuterParens(right))} = ${formatNumDisplay(cVal.value, notationMode)} / ${wrapNegativeExpr(prevRhs, notationMode)}`,
               workingLhs,
-              workingRhs
+              workingRhs,
+              bd?.note,
+              bd?.latex
             );
           }
           continue;
@@ -1052,11 +1530,12 @@ function trySolveSingleOccurrence(
                 return {
                   ok: false,
                   formatted: '—',
-                  error: `Tidak ada solusi real karena kuadrat bernilai negatif (${formatNumericResult(workingRhs)}).`,
+                  error: `Tidak ada solusi real karena kuadrat bernilai negatif (${formatNumDisplay(workingRhs, notationMode)}).`,
                   steps,
                   solverMethod: 'inverse',
                 };
               }
+              const bd = notationMode === 'scientific' ? describeSciSqrt(workingRhs) : null;
               const posRoot = Math.sqrt(workingRhs);
               const negRoot = -posRoot;
               const chosen =
@@ -1068,13 +1547,19 @@ function trySolveSingleOccurrence(
               if (posRoot > 0 && unwrapOuterParens(left).type === 'SymbolNode') {
                 extraRoots = [posRoot, negRoot];
               }
+              const noteParts: string[] = [];
+              if (bd?.note) noteParts.push(bd.note);
+              if (posRoot > 0) {
+                noteParts.push(
+                  `Terdapat dua kemungkinan nilai ±${formatNumDisplay(posRoot, notationMode)}; nilai ${formatNumDisplay(chosen, notationMode)} dipilih.`
+                );
+              }
               pushStep(
                 'Tarik akar kuadrat kedua ruas (±√)',
                 workingLhs,
                 workingRhs,
-                posRoot > 0
-                  ? `Terdapat dua kemungkinan nilai ±${formatNumericResult(posRoot)}; nilai ${formatNumericResult(chosen)} dipilih.`
-                  : undefined
+                noteParts.length > 0 ? noteParts.join(' ') : undefined,
+                bd?.latex
               );
               continue;
             }
@@ -1234,13 +1719,14 @@ function trySolveSingleOccurrence(
   }
 
   const varDisplay = formatVariableDisplay(targetVar);
-  const finalExpr = `${varDisplay} = ${formatNumericResult(workingRhs)}`;
+  const formattedFinal = formatNumericResult(workingRhs, notationMode);
+  const finalExpr = `${varDisplay} = ${formatScientificUnicode(formattedFinal)}`;
   const last = steps[steps.length - 1];
   if (!last || last.expression !== finalExpr) {
     steps.push({
       title: `Hasil akhir ${varDisplay}`,
       expression: finalExpr,
-      latex: `${varTex} = ${formatNumTex(workingRhs)}`,
+      latex: `${varTex} = ${formatNumTex(workingRhs, notationMode)}`,
     });
   } else {
     last.title = `Hasil akhir ${varDisplay}`;
@@ -1249,10 +1735,10 @@ function trySolveSingleOccurrence(
   return {
     ok: true,
     value: workingRhs,
-    formatted: formatNumericResult(workingRhs),
+    formatted: formattedFinal,
     steps,
     allSolutions: extraRoots,
-    allFormatted: extraRoots?.map((r) => formatNumericResult(r)),
+    allFormatted: extraRoots?.map((r) => formatNumericResult(r, notationMode)),
     solverMethod: 'inverse',
   };
 }
@@ -1267,15 +1753,21 @@ export function solveFormulaWithSteps(
   targetVar: string,
   angleUnit: AngleUnit = 'deg',
   preferredSeed?: number,
-  scientificDisplay?: Record<string, ScientificParts>
+  scientificDisplay?: Record<string, ScientificParts>,
+  notationMode: NotationMode = 'auto'
 ): SolveWithStepsResult {
   const validation = validateExpression(rawExpression);
   if (!validation.valid) {
     return { ok: false, formatted: '—', error: validation.error, steps: [] };
   }
 
+  const formatEval = (res: EvaluationResult): EvaluationResult =>
+    res.ok && typeof res.value === 'number'
+      ? { ...res, formatted: formatNumericResult(res.value, notationMode) }
+      : res;
+
   if (!validation.isEquation || !validation.lhs || !validation.rhs) {
-    const evalRes = evaluateExpression(rawExpression, knownVariables, angleUnit);
+    const evalRes = formatEval(evaluateExpression(rawExpression, knownVariables, angleUnit));
     const steps = buildDirectEvaluationSteps(
       validation.normalized,
       undefined,
@@ -1283,7 +1775,8 @@ export function solveFormulaWithSteps(
       knownVariables,
       angleUnit,
       evalRes,
-      scientificDisplay
+      scientificDisplay,
+      notationMode
     );
     return { ...evalRes, steps, solverMethod: 'direct' };
   }
@@ -1303,7 +1796,7 @@ export function solveFormulaWithSteps(
       (lhsNode as unknown as { name: string }).name === targetVar &&
       !rhsVars.includes(targetVar)
     ) {
-      const evalRes = evaluateExpression(rhsStr, knownVariables, angleUnit);
+      const evalRes = formatEval(evaluateExpression(rhsStr, knownVariables, angleUnit));
       const steps = buildDirectEvaluationSteps(
         validation.normalized,
         targetVar,
@@ -1311,7 +1804,8 @@ export function solveFormulaWithSteps(
         knownVariables,
         angleUnit,
         evalRes,
-        scientificDisplay
+        scientificDisplay,
+        notationMode
       );
       return { ...evalRes, steps, solverMethod: 'direct' };
     }
@@ -1321,7 +1815,7 @@ export function solveFormulaWithSteps(
       (rhsNode as unknown as { name: string }).name === targetVar &&
       !lhsVars.includes(targetVar)
     ) {
-      const evalRes = evaluateExpression(lhsStr, knownVariables, angleUnit);
+      const evalRes = formatEval(evaluateExpression(lhsStr, knownVariables, angleUnit));
       const steps = buildDirectEvaluationSteps(
         validation.normalized,
         targetVar,
@@ -1329,7 +1823,8 @@ export function solveFormulaWithSteps(
         knownVariables,
         angleUnit,
         evalRes,
-        scientificDisplay
+        scientificDisplay,
+        notationMode
       );
       return { ...evalRes, steps, solverMethod: 'direct' };
     }
@@ -1345,7 +1840,8 @@ export function solveFormulaWithSteps(
       knownVariables,
       angleUnit,
       preferredSeed,
-      scientificDisplay
+      scientificDisplay,
+      notationMode
     );
     if (polyResult) {
       return polyResult;
@@ -1360,24 +1856,29 @@ export function solveFormulaWithSteps(
       knownVariables,
       angleUnit,
       preferredSeed,
-      scientificDisplay
+      scientificDisplay,
+      notationMode
     );
     if (inverseResult) {
       return inverseResult;
     }
 
     // 4. Numerical fallback + verification steps for general transcendental equations
-    const numericRes = solveEquation(
-      rawExpression,
-      knownVariables,
-      targetVar,
-      angleUnit,
-      preferredSeed
+    const numericRes = formatEval(
+      solveEquation(
+        rawExpression,
+        knownVariables,
+        targetVar,
+        angleUnit,
+        preferredSeed
+      )
     );
 
-    const hasExplicitSci = Boolean(scientificDisplay && Object.keys(scientificDisplay).length > 0);
+    const hasExplicitSci =
+      notationMode === 'scientific' ||
+      Boolean(scientificDisplay && Object.keys(scientificDisplay).length > 0);
     const subLhsDisp = hasExplicitSci
-      ? buildSubstitutedDisplay(lhsNode, knownVariables, scientificDisplay)
+      ? buildSubstitutedDisplay(lhsNode, knownVariables, scientificDisplay, notationMode)
       : (() => {
           const subLhs = simplifyConstantSubtrees(
             substituteVariablesIntoNode(lhsNode, knownVariables),
@@ -1386,10 +1887,10 @@ export function solveFormulaWithSteps(
             angleUnit
           );
           const expr = nodeToCleanExpr(subLhs);
-          return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr) };
+          return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr, notationMode) };
         })();
     const subRhsDisp = hasExplicitSci
-      ? buildSubstitutedDisplay(rhsNode, knownVariables, scientificDisplay)
+      ? buildSubstitutedDisplay(rhsNode, knownVariables, scientificDisplay, notationMode)
       : (() => {
           const subRhs = simplifyConstantSubtrees(
             substituteVariablesIntoNode(rhsNode, knownVariables),
@@ -1398,7 +1899,7 @@ export function solveFormulaWithSteps(
             angleUnit
           );
           const expr = nodeToCleanExpr(subRhs);
-          return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr) };
+          return { expr: formatScientificUnicode(expr), latex: safeExprToLatex(expr, notationMode) };
         })();
     const varTex = variableToLatex(targetVar);
 
@@ -1408,7 +1909,7 @@ export function solveFormulaWithSteps(
       {
         title: 'Persamaan awal',
         expression: formatExpressionDisplay(validation.normalized),
-        latex: expressionToLatex(validation.normalized),
+        latex: expressionToLatex(validation.normalized, { notationMode }),
       },
     ];
     if (Object.keys(knownVariables).length > 0 && subEqExpr !== validation.normalized) {
@@ -1432,15 +1933,15 @@ export function solveFormulaWithSteps(
 
       steps.push({
         title: `Solusi numerik untuk ${varDisplay}`,
-        expression: `${varDisplay} = ${numericRes.formatted}`,
-        latex: `${varTex} = ${formatNumTex(val)}`,
+        expression: `${varDisplay} = ${formatScientificUnicode(numericRes.formatted)}`,
+        latex: `${varTex} = ${formatNumTex(val, notationMode)}`,
       });
 
       if (lhsCheck.ok && rhsCheck.ok) {
         steps.push({
           title: 'Verifikasi keseimbangan kedua ruas',
-          expression: `${lhsCheck.formatted} = ${rhsCheck.formatted}`,
-          latex: `${formatNumTex(lhsCheck.value!)} \\approx ${formatNumTex(rhsCheck.value!)}`,
+          expression: `${formatNumDisplay(lhsCheck.value!, notationMode)} = ${formatNumDisplay(rhsCheck.value!, notationMode)}`,
+          latex: `${formatNumTex(lhsCheck.value!, notationMode)} \\approx ${formatNumTex(rhsCheck.value!, notationMode)}`,
         });
       }
     }

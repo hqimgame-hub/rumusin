@@ -510,6 +510,40 @@ export function composeScientificString(mantissaRaw: string, expRaw: string): st
   return `${mantissa}e${expNum}`;
 }
 
+export type NotationMode = 'auto' | 'scientific';
+
+/**
+ * Normalizes a ScientificParts value into standard scientific form (baku: 1 <= |a| < 10)
+ * with an integer exponent, returning whether normalization changed it.
+ */
+export function normalizeToBakuParts(parts: ScientificParts): {
+  mantissa: string;
+  exp: number;
+  changed: boolean;
+} {
+  const m = Number(parts.mantissa.replace(',', '.'));
+  if (!Number.isFinite(m) || m === 0) {
+    return { mantissa: '0', exp: 0, changed: m === 0 && parts.exp !== 0 };
+  }
+  const abs = Math.abs(m);
+  if (abs >= 1 && abs < 10) {
+    const cleaned = String(Number(m.toPrecision(12)));
+    return { mantissa: cleaned, exp: parts.exp, changed: false };
+  }
+  const expStr = Number(m.toPrecision(12)).toExponential();
+  const match = expStr.match(/^(-?\d+(?:\.\d+)?)[eE]([+-]?\d+)$/);
+  if (!match) {
+    return { mantissa: parts.mantissa, exp: parts.exp, changed: false };
+  }
+  const nextMantissa = String(Number(match[1]));
+  const nextExp = parts.exp + Number(match[2]);
+  return {
+    mantissa: nextMantissa,
+    exp: nextExp,
+    changed: nextMantissa !== parts.mantissa || nextExp !== parts.exp,
+  };
+}
+
 export function formatScientificPartsUnicode(parts: ScientificParts): string {
   if (parts.exp === 0) return parts.mantissa;
   return `${parts.mantissa} × 10${toUnicodeSuperscript(parts.exp)}`;
@@ -533,7 +567,7 @@ export function formatScientificUnicode(formatted: string): string {
   );
 }
 
-export function formatNumericResult(num: number): string {
+export function formatNumericResult(num: number, mode: NotationMode = 'auto'): string {
   if (!Number.isFinite(num)) {
     if (Number.isNaN(num)) return 'Tak Terdefinisi';
     return num > 0 ? '∞' : '-∞';
@@ -544,6 +578,13 @@ export function formatNumericResult(num: number): string {
   }
 
   const abs = Math.abs(num);
+  if (mode === 'scientific') {
+    if (abs >= 1 && abs < 10) {
+      return String(Number(num.toPrecision(12)));
+    }
+    return Number(num.toPrecision(10)).toExponential().replace('e+', 'e');
+  }
+
   if (abs >= 1e12 || (abs > 0 && abs < 1e-6)) {
     return Number(num.toPrecision(10)).toExponential().replace('e+', 'e');
   }

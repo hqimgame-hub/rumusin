@@ -515,20 +515,29 @@ function getOperatorPrecedence(node: MathNode): number {
   return 100;
 }
 
-function astToLatex(node: MathNode, parentPrec = 0): string {
+function astToLatex(
+  node: MathNode,
+  parentPrec = 0,
+  notationMode: 'auto' | 'scientific' = 'auto',
+  preservePlainNumber = false
+): string {
   switch (node.type) {
     case 'ParenthesisNode': {
       const content = (node as unknown as { content: MathNode }).content;
-      return `\\left(${astToLatex(content, 0)}\\right)`;
+      return `\\left(${astToLatex(content, 0, notationMode, preservePlainNumber)}\\right)`;
     }
     case 'ConstantNode': {
       const val = (node as unknown as { value: unknown }).value;
       if (typeof val === 'number' && Number.isFinite(val)) {
         const abs = Math.abs(val);
-        const str =
-          abs >= 1e12 || (abs > 0 && abs < 1e-6)
-            ? Number(val.toPrecision(10)).toExponential().replace('e+', 'e')
-            : String(val);
+        const shouldSci =
+          !preservePlainNumber &&
+          (notationMode === 'scientific'
+            ? abs >= 10 || (abs > 0 && abs < 1)
+            : abs >= 1e12 || (abs > 0 && abs < 1e-6));
+        const str = shouldSci
+          ? Number(val.toPrecision(10)).toExponential().replace('e+', 'e')
+          : String(val);
         const sciMatch = str.match(/^(-?\d+(?:\.\d+)?)[eE]([+-]?\d+)$/);
         if (sciMatch) {
           const exp = sciMatch[2].replace(/^\+/, '');
@@ -552,47 +561,47 @@ function astToLatex(node: MathNode, parentPrec = 0): string {
       const prec = getOperatorPrecedence(node);
 
       if (opNode.fn === 'unaryMinus' && opNode.args.length === 1) {
-        const argTex = astToLatex(opNode.args[0], 30);
+        const argTex = astToLatex(opNode.args[0], 30, notationMode, preservePlainNumber);
         const res = `-${argTex}`;
         return prec < parentPrec ? `\\left(${res}\\right)` : res;
       }
       if (opNode.fn === 'unaryPlus' && opNode.args.length === 1) {
-        return astToLatex(opNode.args[0], 30);
+        return astToLatex(opNode.args[0], 30, notationMode, preservePlainNumber);
       }
 
       if (opNode.args.length === 2) {
         const [left, right] = opNode.args;
 
         if (opNode.op === '/') {
-          return `\\frac{${astToLatex(left, 0)}}{${astToLatex(right, 0)}}`;
+          return `\\frac{${astToLatex(left, 0, notationMode)}}{${astToLatex(right, 0, notationMode)}}`;
         }
 
         if (opNode.op === '^') {
-          let baseTex = astToLatex(left, 45);
+          let baseTex = astToLatex(left, 45, notationMode);
           if (left.type === 'OperatorNode') {
-            baseTex = `\\left(${astToLatex(left, 0)}\\right)`;
+            baseTex = `\\left(${astToLatex(left, 0, notationMode)}\\right)`;
           }
-          const expTex = astToLatex(right, 0);
+          const expTex = astToLatex(right, 0, notationMode, true);
           return `{${baseTex}}^{${expTex}}`;
         }
 
         if (opNode.op === 'mod') {
-          const res = `${astToLatex(left, 20)} \\operatorname{mod} ${astToLatex(right, 21)}`;
+          const res = `${astToLatex(left, 20, notationMode)} \\operatorname{mod} ${astToLatex(right, 21, notationMode)}`;
           return prec < parentPrec ? `\\left(${res}\\right)` : res;
         }
 
         if (opNode.op === '*') {
-          const res = `${astToLatex(left, 20)} \\cdot ${astToLatex(right, 20)}`;
+          const res = `${astToLatex(left, 20, notationMode)} \\cdot ${astToLatex(right, 20, notationMode)}`;
           return prec < parentPrec ? `\\left(${res}\\right)` : res;
         }
 
         if (opNode.op === '+') {
-          const res = `${astToLatex(left, 10)} + ${astToLatex(right, 10)}`;
+          const res = `${astToLatex(left, 10, notationMode)} + ${astToLatex(right, 10, notationMode)}`;
           return prec < parentPrec ? `\\left(${res}\\right)` : res;
         }
 
         if (opNode.op === '-') {
-          const res = `${astToLatex(left, 10)} - ${astToLatex(right, 15)}`;
+          const res = `${astToLatex(left, 10, notationMode)} - ${astToLatex(right, 15, notationMode)}`;
           return prec < parentPrec ? `\\left(${res}\\right)` : res;
         }
       }
@@ -607,7 +616,7 @@ function astToLatex(node: MathNode, parentPrec = 0): string {
         fnNode.fn.type === 'SymbolNode'
           ? (fnNode.fn as unknown as { name: string }).name
           : fnNode.fn.toString();
-      const argsTex = fnNode.args.map((a) => astToLatex(a, 0));
+      const argsTex = fnNode.args.map((a) => astToLatex(a, 0, notationMode));
 
       if (fnName === 'sqrt' && argsTex.length === 1) {
         return `\\sqrt{${argsTex[0]}}`;
@@ -624,7 +633,7 @@ function astToLatex(node: MathNode, parentPrec = 0): string {
       if (fnName === 'factorial' && argsTex.length === 1) {
         const inner = fnNode.args[0];
         if (inner.type === 'OperatorNode' || inner.type === 'ParenthesisNode') {
-          return `\\left(${astToLatex(inner, 0)}\\right)!`;
+          return `\\left(${astToLatex(inner, 0, notationMode)}\\right)!`;
         }
         return `${argsTex[0]}!`;
       }
@@ -667,7 +676,11 @@ export function variableToLatex(varName: string): string {
 /**
  * Converts a mathjs expression or equation (`LHS = RHS`) into MathLive-compatible LaTeX.
  */
-export function expressionToLatex(rawExpression: string): string {
+export function expressionToLatex(
+  rawExpression: string,
+  options?: { notationMode?: 'auto' | 'scientific' }
+): string {
+  const notationMode = options?.notationMode ?? 'auto';
   const trimmed = rawExpression.trim();
   if (!trimmed) return '';
 
@@ -681,7 +694,7 @@ export function expressionToLatex(rawExpression: string): string {
     if (!clean) return '';
     try {
       const node = mathParser.parse(clean);
-      return astToLatex(node, 0);
+      return astToLatex(node, 0, notationMode);
     } catch {
       return clean
         .replace(/\*/g, ' \\cdot ')
