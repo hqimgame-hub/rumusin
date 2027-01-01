@@ -38,6 +38,7 @@ import {
   MathLiveField,
   type MathLiveFieldHandle,
 } from './MathLiveField';
+import { KatexVar } from './KatexMath';
 import { ScientificNumberInput } from './ScientificNumberInput';
 import {
   BLUEPRINT_LIMITS,
@@ -1023,9 +1024,9 @@ export function FormulaEditorModal({
                         }}
                         onClick={() => handleInsertVariable(v)}
                         title={`Sisipkan kembali variabel ${formatVariableDisplay(v)}`}
-                        className="px-3 py-1.5 rounded-md border border-sky-500/40 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 font-mono text-sm font-semibold text-sky-700 dark:text-sky-300 transition-colors cursor-pointer"
+                        className="px-3 py-1.5 rounded-md border border-sky-500/40 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-sm font-semibold text-sky-700 dark:text-sky-300 transition-colors cursor-pointer"
                       >
-                        {formatVariableDisplay(v)}
+                        <KatexVar name={v} />
                       </button>
                     ))}
                   </>
@@ -1043,9 +1044,9 @@ export function FormulaEditorModal({
                     }}
                     onClick={() => handleInsertVariable(preset)}
                     title={`Sisipkan variabel ${preset}`}
-                    className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-sm text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
+                    className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] hover:bg-slate-100 dark:hover:bg-slate-800 text-sm text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
                   >
-                    {preset}
+                    <KatexVar name={preset} />
                   </button>
                 ))}
               </div>
@@ -1092,8 +1093,12 @@ export function FormulaEditorModal({
                       <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-center">
                         {isRenaming ? (
                           <div className="col-span-2 sm:col-span-12 flex flex-wrap items-center gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
-                            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">
-                              Ganti <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{formatVariableDisplay(v.name)}</span> →
+                            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0 inline-flex items-baseline gap-1">
+                              <span>Ganti</span>
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                                <KatexVar name={v.name} />
+                              </span>
+                              <span>→</span>
                             </span>
                             <input
                               type="text"
@@ -1149,16 +1154,16 @@ export function FormulaEditorModal({
                                   ? `Klik untuk mengganti simbol "${formatVariableDisplay(v.name)}"`
                                   : 'Perbaiki sintaks rumus terlebih dahulu untuk mengganti simbol'
                               }
-                              className="group inline-flex max-w-full items-center gap-1.5 px-1.5 py-1 -ml-1.5 rounded hover:bg-sky-50 dark:hover:bg-sky-950/40 disabled:opacity-60 font-mono text-sm font-semibold text-sky-600 dark:text-sky-400 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                              className="group inline-flex max-w-full items-center gap-1.5 px-1.5 py-1 -ml-1.5 rounded hover:bg-sky-50 dark:hover:bg-sky-950/40 disabled:opacity-60 text-sm font-semibold text-sky-600 dark:text-sky-400 cursor-pointer disabled:cursor-not-allowed transition-colors"
                             >
-                              <span className="truncate">{formatVariableDisplay(v.name)}</span>
+                              <span className="truncate"><KatexVar name={v.name} /></span>
                               <Pencil className="w-3 h-3 shrink-0 opacity-50 group-hover:opacity-100 transition-opacity" />
                             </button>
                           </div>
                         )}
                         {isRenaming && (
-                          <div className="hidden sm:block sm:col-span-2 font-mono text-sm font-semibold text-sky-600 dark:text-sky-400 truncate">
-                            {formatVariableDisplay(v.name)}
+                          <div className="hidden sm:block sm:col-span-2 text-sm font-semibold text-sky-600 dark:text-sky-400 truncate">
+                            <KatexVar name={v.name} />
                           </div>
                         )}
                         <div className="col-span-2 sm:col-span-4 sm:order-4">
@@ -1218,16 +1223,21 @@ export function FormulaEditorModal({
                 <span className="text-sm text-slate-600 dark:text-slate-400">
                   Uji Hasil dengan Nilai Default ({angleUnit.toUpperCase()})
                 </span>
-                <span className="font-mono text-base font-semibold text-sky-600 dark:text-sky-400 tabular-nums">
-                  {validation.isEquation && activePreviewTarget
-                    ? `${formatVariableDisplay(activePreviewTarget)} = `
-                    : ''}
-                  {previewEvaluation.ok
-                    ? formatScientificUnicode(previewEvaluation.formatted)
-                    : previewEvaluation.error}
-                  {previewEvaluation.ok &&
-                    (detectedVariables.find((v) => v.name === activePreviewTarget)?.unit || resultUnit) &&
-                    ` ${detectedVariables.find((v) => v.name === activePreviewTarget)?.unit || resultUnit}`}
+                <span className="font-mono text-base font-semibold text-sky-600 dark:text-sky-400 tabular-nums inline-flex items-baseline gap-1">
+                  {validation.isEquation && activePreviewTarget && (
+                    <span className="inline-flex items-baseline gap-1">
+                      <KatexVar name={activePreviewTarget} />
+                      <span>=</span>
+                    </span>
+                  )}
+                  <span>
+                    {previewEvaluation.ok
+                      ? formatScientificUnicode(previewEvaluation.formatted)
+                      : previewEvaluation.error}
+                    {previewEvaluation.ok &&
+                      (detectedVariables.find((v) => v.name === activePreviewTarget)?.unit || resultUnit) &&
+                      ` ${detectedVariables.find((v) => v.name === activePreviewTarget)?.unit || resultUnit}`}
+                  </span>
                 </span>
               </div>
 
@@ -1241,13 +1251,13 @@ export function FormulaEditorModal({
                       key={`preview-${v.name}`}
                       type="button"
                       onClick={() => setPreviewTargetVar(v.name)}
-                      className={`px-2.5 py-1 rounded font-mono text-xs sm:text-sm transition-colors cursor-pointer ${
+                      className={`px-2.5 py-1 rounded text-xs sm:text-sm transition-colors cursor-pointer ${
                         v.name === activePreviewTarget
                           ? 'bg-sky-600 text-white font-semibold'
                           : 'bg-white dark:bg-[#0F141F] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
                     >
-                      {formatVariableDisplay(v.name)}
+                      <KatexVar name={v.name} />
                     </button>
                   ))}
                 </div>

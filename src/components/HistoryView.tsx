@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Check, Copy, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { useFirebase } from '../context/FirebaseContext';
-import { formatExpressionDisplay, formatVariableDisplay } from '../lib/latexMathBridge';
+import { formatExpressionDisplay } from '../lib/latexMathBridge';
+import { formatScientificUnicode } from '../lib/mathEngine';
+import { KatexFormula, KatexVar } from './KatexMath';
 import type { CalculationHistoryItem } from '../types/calculator';
 
 interface HistoryViewProps {
@@ -169,16 +171,23 @@ export function HistoryView({ onReloadHistoryItem }: HistoryViewProps) {
                   <span>{formatTimestamp(item)}</span>
                 </div>
 
-                <div className="font-mono text-sm sm:text-base text-slate-900 dark:text-slate-100 break-all">
-                  {formatExpressionDisplay(item.expression)}
+                <div className="math-scroll-container text-sm sm:text-base text-slate-900 dark:text-slate-100">
+                  <KatexFormula
+                    expression={item.expression}
+                    className="inline-block whitespace-nowrap"
+                    ariaLabel={formatExpressionDisplay(item.expression)}
+                  />
                 </div>
 
                 {item.inputs && item.inputs.length > 0 && (
-                  <div className="text-xs sm:text-sm font-mono text-slate-500 dark:text-slate-400 flex flex-wrap gap-x-3 gap-y-1">
+                  <div className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 flex flex-wrap gap-x-3 gap-y-1">
                     {item.inputs.map((inp, idx) => (
-                      <span key={`${inp.name}-${idx}`}>
-                        {formatVariableDisplay(inp.name)} = {inp.value}
-                        {inp.unit ? ` ${inp.unit}` : ''}
+                      <span key={`${inp.name}-${idx}`} className="inline-flex items-baseline gap-1">
+                        <KatexVar name={inp.name} className="text-slate-700 dark:text-slate-300" />
+                        <span className="font-mono">
+                          = {formatScientificUnicode(inp.value)}
+                          {inp.unit ? ` ${inp.unit}` : ''}
+                        </span>
                       </span>
                     ))}
                   </div>

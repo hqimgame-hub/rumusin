@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useFirebase } from '../context/FirebaseContext';
 import { formatExpressionDisplay } from '../lib/latexMathBridge';
+import { KatexFormula } from './KatexMath';
 import { BLUEPRINT_LIMITS, type CustomFormula, type FormulaCategory } from '../types/calculator';
 
 interface FormulaLibraryProps {
@@ -471,8 +472,12 @@ export function FormulaLibrary({
                       </button>
                     </div>
 
-                    <div className="px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-[#07090E] border border-slate-200 dark:border-slate-800 font-mono text-sm text-slate-800 dark:text-slate-200 overflow-x-auto">
-                      {formatExpressionDisplay(formula.expression)}
+                    <div className="math-scroll-container px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-[#07090E] border border-slate-200 dark:border-slate-800 text-sm sm:text-base text-slate-800 dark:text-slate-100">
+                      <KatexFormula
+                        expression={formula.expression}
+                        className="inline-block whitespace-nowrap"
+                        ariaLabel={formatExpressionDisplay(formula.expression)}
+                      />
                     </div>
 
                     {formula.description && (

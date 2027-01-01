@@ -4,6 +4,7 @@ import { useFirebase } from '../context/FirebaseContext';
 import { formatExpressionDisplay } from '../lib/latexMathBridge';
 import type { CustomFormula } from '../types/calculator';
 import { FormulaRunner } from './FormulaRunner';
+import { KatexFormula } from './KatexMath';
 
 interface CustomFormulaWorkspaceProps {
   selectedFormulaId: string | null;
@@ -169,11 +170,15 @@ export function CustomFormulaWorkspace({
                       <Pin className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
                     )}
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 truncate">
-                    <span>{catName}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono truncate">
-                      {formatExpressionDisplay(f.expression)}
+                  <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 min-w-0">
+                    <span className="shrink-0">{catName}</span>
+                    <span aria-hidden="true" className="shrink-0">·</span>
+                    <span className="truncate min-w-0 text-slate-600 dark:text-slate-300">
+                      <KatexFormula
+                        expression={f.expression}
+                        className="katex-inline-tight inline-block whitespace-nowrap"
+                        ariaLabel={formatExpressionDisplay(f.expression)}
+                      />
                     </span>
                   </div>
                 </button>

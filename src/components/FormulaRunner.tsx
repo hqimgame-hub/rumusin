@@ -21,6 +21,7 @@ import {
 import { formatExpressionDisplay, formatVariableDisplay } from '../lib/latexMathBridge';
 import { solveFormulaWithSteps, type SolveWithStepsResult } from '../lib/stepSolver';
 import { MathLatexDisplay } from './MathLiveField';
+import { KatexFormula, KatexVar } from './KatexMath';
 import { ScientificNumberInput } from './ScientificNumberInput';
 import type { CustomFormula, HistoryInputEntry } from '../types/calculator';
 
@@ -309,8 +310,12 @@ export function FormulaRunner({
         </button>
       </div>
 
-      <div className="px-4 py-3 rounded-lg bg-slate-50 dark:bg-[#07090E] border border-slate-200 dark:border-slate-800 font-mono text-sm sm:text-base text-slate-800 dark:text-slate-200 overflow-x-auto">
-        {formatExpressionDisplay(formula.expression)}
+      <div className="math-scroll-container px-4 py-3 rounded-lg bg-slate-50 dark:bg-[#07090E] border border-slate-200 dark:border-slate-800 text-base sm:text-lg text-slate-900 dark:text-slate-100">
+        <KatexFormula
+          expression={formula.expression}
+          className="inline-block whitespace-nowrap"
+          ariaLabel={formatExpressionDisplay(formula.expression)}
+        />
       </div>
 
       {parsedExpr.isEquation && variableFields.length > 1 && (
@@ -344,8 +349,8 @@ export function FormulaRunner({
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 border border-transparent'
                   }`}
                 >
-                  <span className="font-mono font-semibold">
-                    {formatVariableDisplay(field.name)}
+                  <span className="font-semibold">
+                    <KatexVar name={field.name} />
                   </span>
                   {field.label !== field.name &&
                     field.label !== formatVariableDisplay(field.name) && (
@@ -379,11 +384,18 @@ export function FormulaRunner({
               {inputFields.map((field) => (
                 <label key={field.name} className="block space-y-1.5">
                   <span className="flex items-center justify-between gap-2 text-sm text-slate-600 dark:text-slate-400">
-                    <span className="truncate font-medium">
+                    <span className="truncate font-medium inline-flex items-baseline gap-1 min-w-0">
                       {field.label !== field.name &&
-                      field.label !== formatVariableDisplay(field.name)
-                        ? `${field.label} (${formatVariableDisplay(field.name)})`
-                        : formatVariableDisplay(field.name)}
+                      field.label !== formatVariableDisplay(field.name) ? (
+                        <>
+                          <span className="truncate">{field.label}</span>
+                          <span className="text-slate-500 dark:text-slate-400 shrink-0">
+                            (<KatexVar name={field.name} />)
+                          </span>
+                        </>
+                      ) : (
+                        <KatexVar name={field.name} className="text-slate-800 dark:text-slate-200" />
+                      )}
                     </span>
                     {field.unit && (
                       <span className="font-mono text-xs text-slate-500 dark:text-slate-400 shrink-0">
@@ -421,35 +433,45 @@ export function FormulaRunner({
       <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3.5">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <div className="min-w-0">
-            <span className="text-sm font-medium text-slate-500 dark:text-slate-400 block">
-              {parsedExpr.isEquation && targetField
-                ? `Hasil (${
-                    targetField.label !== targetField.name
-                      ? targetField.label
-                      : formatVariableDisplay(targetField.name)
-                  })`
-                : 'Hasil Perhitungan'}
+            <span className="text-sm font-medium text-slate-500 dark:text-slate-400 inline-flex items-baseline gap-1 flex-wrap">
+              {parsedExpr.isEquation && targetField ? (
+                <>
+                  <span>Hasil (</span>
+                  {targetField.label !== targetField.name &&
+                  targetField.label !== formatVariableDisplay(targetField.name) ? (
+                    <span>{targetField.label}</span>
+                  ) : (
+                    <KatexVar name={targetField.name} className="text-slate-700 dark:text-slate-200" />
+                  )}
+                  <span>)</span>
+                </>
+              ) : (
+                'Hasil Perhitungan'
+              )}
             </span>
             {evaluation.ok &&
               evaluation.allFormatted &&
               evaluation.allFormatted.length > 1 && (
-                <p className="text-xs sm:text-sm font-mono text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-                  Semua akar real:{' '}
-                  {evaluation.allFormatted
-                    .map(
-                      (val, idx) =>
-                        `${formatVariableDisplay(activeTargetVar || 'x')}${idx + 1 === 1 ? '₁' : '₂'} = ${formatScientificUnicode(val)}${
-                          activeResultUnit ? ` ${activeResultUnit}` : ''
-                        }`
-                    )
-                    .join(' · ')}
+                <p className="text-xs sm:text-sm font-mono text-slate-500 dark:text-slate-400 mt-1 tabular-nums flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="font-sans">Semua akar real:</span>
+                  {evaluation.allFormatted.map((val, idx) => (
+                    <span key={`root-${idx}`} className="inline-flex items-baseline gap-0.5">
+                      {idx > 0 && <span className="mr-1.5 text-slate-400">·</span>}
+                      <KatexVar name={activeTargetVar || 'x'} />
+                      <span>
+                        {idx + 1 === 1 ? '₁' : '₂'} = {formatScientificUnicode(val)}
+                        {activeResultUnit ? ` ${activeResultUnit}` : ''}
+                      </span>
+                    </span>
+                  ))}
                 </p>
               )}
           </div>
           <div className="text-right min-w-0 ml-auto">
             {parsedExpr.isEquation && activeTargetVar && (
-              <span className="text-lg sm:text-xl font-mono font-semibold text-slate-500 dark:text-slate-400 mr-2">
-                {formatVariableDisplay(activeTargetVar)} =
+              <span className="text-lg sm:text-xl font-semibold text-slate-500 dark:text-slate-400 mr-2 inline-flex items-baseline gap-1.5">
+                <KatexVar name={activeTargetVar} />
+                <span className="font-mono">=</span>
               </span>
             )}
             <span

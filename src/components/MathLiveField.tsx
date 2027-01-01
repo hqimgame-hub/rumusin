@@ -9,6 +9,7 @@ import {
 import { MathfieldElement } from 'mathlive';
 import 'mathlive/fonts.css';
 import 'mathlive/static.css';
+import { KatexMath } from './KatexMath';
 
 // Fonts are bundled via mathlive/fonts.css and mathlive/static.css;
 // disable runtime directory fetches to prevent 404 requests.
@@ -356,20 +357,13 @@ function buildDisplayLines(latex: string, multiline: boolean): { tex: string; in
 }
 
 function SingleReadOnlyMath({ latex }: { latex: string }) {
-  const mfRef = useRef<MathfieldElement | null>(null);
-
-  useEffect(() => {
-    const mf = mfRef.current;
-    if (!mf) return;
-    mf.readOnly = true;
-    mf.mathVirtualKeyboardPolicy = 'manual';
-    mf.setAttribute('data-display', 'true');
-    if (mf.getValue('latex') !== latex) {
-      mf.setValue(latex, { silenceNotifications: true });
-    }
-  }, [latex]);
-
-  return <math-field ref={mfRef} read-only />;
+  return (
+    <KatexMath
+      latex={latex}
+      displayMode={false}
+      className="inline-block whitespace-nowrap text-[0.92rem] sm:text-[1.04rem] leading-normal py-0.5"
+    />
+  );
 }
 
 interface MathLatexDisplayProps {
