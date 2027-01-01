@@ -119,9 +119,35 @@ math-field[data-size="compact"] {
 
 math-field[data-display="true"],
 math-field[read-only] {
+  display: inline-block;
+  width: max-content;
+  min-width: 0;
+  max-width: none;
   min-height: auto;
   padding: 2px 0;
-  font-size: 1.05rem;
+  font-size: 0.92rem;
   line-height: 1.5;
   cursor: default;
+  pointer-events: none;
+  vertical-align: middle;
+}
+
+@media (min-width: 640px) {
+  math-field[data-display="true"],
+  math-field[read-only] {
+    font-size: 1.05rem;
+  }
+}
+
+math-field[data-display="true"]::part(container),
+math-field[read-only]::part(container) {
+  padding: 0;
+  overflow: visible;
+}
+
+.math-scroll-container {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
 }

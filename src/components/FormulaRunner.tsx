@@ -576,21 +576,22 @@ export function FormulaRunner({
                 className="border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-[#07090E] overflow-hidden"
               >
                 {evaluation.steps.map((step, index) => (
-                  <li key={`${index}-${step.title}`} className="px-4 py-3 space-y-1.5">
+                  <li key={`${index}-${step.title}`} className="px-3 py-2.5 sm:px-4 sm:py-3 space-y-1.5 min-w-0">
                     <div className="flex items-baseline gap-2 text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-400">
                       <span className="font-mono text-sky-600 dark:text-sky-400 tabular-nums shrink-0">
                         {index + 1}.
                       </span>
                       <span>{step.title}</span>
                     </div>
-                    <div className="overflow-x-auto pl-5">
+                    <div className="min-w-0 w-full sm:pl-5">
                       <MathLatexDisplay
                         latex={step.latex}
                         ariaLabel={`${step.title}: ${step.expression}`}
+                        multiline
                       />
                     </div>
                     {step.note && (
-                      <p className="pl-5 text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+                      <p className="sm:pl-5 text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
                         {step.note}
                       </p>
                     )}

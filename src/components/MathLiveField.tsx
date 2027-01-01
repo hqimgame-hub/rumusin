@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -265,12 +266,96 @@ export const MathLiveField = forwardRef<MathLiveFieldHandle, MathLiveFieldProps>
   }
 );
 
-interface MathLatexDisplayProps {
-  latex: string;
-  ariaLabel?: string;
+function estimateLatexVisibleLength(tex: string): number {
+  return tex
+    .replace(/\\left|\\right|\\mathit|\\mathrm|\\operatorname|\\quad/g, '')
+    .replace(/\\times|\\cdot|\\pm|\\approx/g, 'x')
+    .replace(/\\[a-zA-Z]+/g, 'x')
+    .replace(/[{}^_\s]/g, '').length;
 }
 
-export function MathLatexDisplay({ latex, ariaLabel }: MathLatexDisplayProps) {
+/**
+ * Splits a LaTeX string strictly at top-level '=' operators (outside braces
+ * and \left...\right groups).
+ */
+export function splitLatexTopLevelEquals(latex: string): string[] {
+  const parts: string[] = [];
+  let braceDepth = 0;
+  let lrDepth = 0;
+  let start = 0;
+
+  for (let i = 0; i < latex.length; i++) {
+    const ch = latex[i];
+    if (ch === '\\') {
+      if (latex.startsWith('\\left', i) && !/[a-zA-Z]/.test(latex[i + 5] || '')) {
+        lrDepth++;
+        i += 4;
+        continue;
+      }
+      if (latex.startsWith('\\right', i) && !/[a-zA-Z]/.test(latex[i + 6] || '')) {
+        lrDepth = Math.max(0, lrDepth - 1);
+        i += 5;
+        continue;
+      }
+      // Skip escaped symbol or command name
+      i++;
+      while (i < latex.length && /[a-zA-Z]/.test(latex[i])) i++;
+      i--;
+      continue;
+    }
+    if (ch === '{') {
+      braceDepth++;
+      continue;
+    }
+    if (ch === '}') {
+      braceDepth = Math.max(0, braceDepth - 1);
+      continue;
+    }
+    if (ch === '=' && braceDepth === 0 && lrDepth === 0) {
+      const seg = latex.slice(start, i).trim();
+      if (seg) parts.push(seg);
+      start = i + 1;
+    }
+  }
+
+  const tail = latex.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts.length > 0 ? parts : [latex];
+}
+
+function buildDisplayLines(latex: string, multiline: boolean): { tex: string; indent: boolean }[] {
+  if (!multiline) return [{ tex: latex, indent: false }];
+  const parts = splitLatexTopLevelEquals(latex);
+  if (parts.length <= 1) return [{ tex: latex, indent: false }];
+
+  // Keep short 2-part equations (e.g. "E = m c^2" or "x = 3") on one line
+  if (parts.length === 2) {
+    const totalLen = estimateLatexVisibleLength(parts[0]) + estimateLatexVisibleLength(parts[1]) + 2;
+    if (totalLen <= 42) {
+      return [{ tex: latex, indent: false }];
+    }
+    return [
+      { tex: parts[0], indent: false },
+      { tex: `= ${parts[1]}`, indent: true },
+    ];
+  }
+
+  // Chained equations (A = B = C = D): pair short LHS with first RHS, then break each '='
+  const lhsLen = estimateLatexVisibleLength(parts[0]);
+  if (lhsLen <= 10) {
+    return [
+      { tex: `${parts[0]} = ${parts[1]}`, indent: false },
+      ...parts.slice(2).map((p) => ({ tex: `= ${p}`, indent: true })),
+    ];
+  }
+
+  return [
+    { tex: parts[0], indent: false },
+    ...parts.slice(1).map((p) => ({ tex: `= ${p}`, indent: true })),
+  ];
+}
+
+function SingleReadOnlyMath({ latex }: { latex: string }) {
   const mfRef = useRef<MathfieldElement | null>(null);
 
   useEffect(() => {
@@ -279,13 +364,81 @@ export function MathLatexDisplay({ latex, ariaLabel }: MathLatexDisplayProps) {
     mf.readOnly = true;
     mf.mathVirtualKeyboardPolicy = 'manual';
     mf.setAttribute('data-display', 'true');
-    if (ariaLabel) {
-      mf.setAttribute('aria-label', ariaLabel);
-    }
     if (mf.getValue('latex') !== latex) {
       mf.setValue(latex, { silenceNotifications: true });
     }
-  }, [latex, ariaLabel]);
+  }, [latex]);
 
   return <math-field ref={mfRef} read-only />;
+}
+
+interface MathLatexDisplayProps {
+  latex: string;
+  ariaLabel?: string;
+  multiline?: boolean;
+}
+
+export function MathLatexDisplay({
+  latex,
+  ariaLabel,
+  multiline = false,
+}: MathLatexDisplayProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const checkOverflow = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const hasMoreRight = el.scrollWidth > el.clientWidth + 2 && el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setCanScrollRight(hasMoreRight);
+  }, []);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    // Check after initial render and after MathLive upgrades/paints
+    const t1 = window.setTimeout(checkOverflow, 60);
+    const t2 = window.setTimeout(checkOverflow, 250);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(checkOverflow);
+      ro.observe(el);
+    }
+    window.addEventListener('resize', checkOverflow);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      ro?.disconnect();
+      window.removeEventListener('resize', checkOverflow);
+    };
+  }, [latex, multiline, checkOverflow]);
+
+  const lines = buildDisplayLines(latex, multiline);
+
+  return (
+    <div className="relative min-w-0 w-full" aria-label={ariaLabel} role="math">
+      <div
+        ref={scrollRef}
+        onScroll={checkOverflow}
+        className="math-scroll-container min-w-0 w-full pb-0.5"
+      >
+        <div className="flex flex-col items-start gap-1 w-max min-w-full">
+          {lines.map((line, idx) => (
+            <div
+              key={`${idx}-${line.tex.slice(0, 16)}`}
+              className={line.indent ? 'pl-3 sm:pl-4' : undefined}
+            >
+              <SingleReadOnlyMath latex={line.tex} />
+            </div>
+          ))}
+        </div>
+      </div>
+      {canScrollRight && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-white dark:from-[#07090E] to-transparent"
+        />
+      )}
+    </div>
+  );
 }
